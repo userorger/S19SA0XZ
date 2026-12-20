@@ -1147,7 +1147,7 @@ export class GameSession {
       this._persistCampaign();
       this.emitRoom('progression:update', {
         progression: { ...this.progression },
-        toast: firstFind ? `${p.displayName.toUpperCase()} FOUND RYAN THOMAS'S NOTE! THE BRIDGE ENDING IS UNLOCKED!` : '',
+        toast: firstFind ? `${p.displayName.toUpperCase()} FILED NEW EVIDENCE · [TAB] EVIDENCE LOG` : '',
       });
       this.emitPlayer(playerId, 'dialogue:show', {
         speaker: `${RYAN_OUTSIDE_NOTE.title} (${RYAN_OUTSIDE_NOTE.location})`,

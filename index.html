@@ -67,7 +67,11 @@
   <div id="transitionBanner" class="hidden">12 AM — REMOVING HOLIDAY HATS · BEGINNING NIGHT SHIFT...</div>
 
   <!-- CLEAN IN-GAME HUD (ZERO PERSISTENT CONTROL INSTRUCTIONS) -->
+  <div id="officePower" class="readout" hidden></div>
+  <div id="fieldNotice" role="status" hidden></div>
+  <div id="blackout" class="hidden">POWER LOST</div>
   <div id="hud" class="hidden">
+    <div id="taskTracker" hidden></div>
     <div id="topbar">
       <div id="topLeftBox" class="readout">
         <strong id="hudShiftLabel">NIGHT 1</strong> &nbsp; <strong id="hudClock">12 AM</strong>
@@ -82,7 +86,7 @@
 
       <!-- Evening Shift Right Panel -->
       <div id="dayStatsBox" class="readout day-theme hidden" style="text-align:right">
-        CLUES <strong id="hudClues" style="color:#7ce084">0 / 8</strong>
+        [TAB] EVIDENCE LOG <strong id="hudClues">0</strong>
         <span class="sub" id="hudHandoverTask">HANDOVER: COLLECT DOCS AT 1F PRINTER</span>
       </div>
 
@@ -105,6 +109,9 @@
       <div class="dev-btn-grid">
         <button id="devFreezeBtn" class="dev-mini-btn">FREEZE AI [P]</button>
         <button id="devResetAiBtn" class="dev-mini-btn">RESET AI</button>
+        <button id="devNightFive" class="dev-mini-btn">Skip to Night 5</button>
+        <button id="devFinale" class="dev-mini-btn">Skip to Night 5 Ending</button>
+        <label><input type="checkbox" id="devSimulateNote" checked> Simulate Ryan’s note for this test</label>
         <button id="devFreecamBtn" class="dev-mini-btn">FREECAM [V]: OFF</button>
         <button id="devVisBtn" class="dev-mini-btn active">AI VISIBLE: ON</button>
         <button id="devPathsBtn" class="dev-mini-btn">NAV PATHS: OFF</button>
@@ -180,6 +187,7 @@
       <div id="tabMainView" class="tab-view">
         <div class="tab-save-info" id="tabSaveInfo">NIGHT 1 // PROGRESS SAVED</div>
         <div class="tab-menu-list">
+          <button id="tabEvidenceBtn" class="tab-opt-btn">EVIDENCE LOG</button>
           <button id="tabControlsBtn" class="tab-opt-btn">CONTROLS</button>
           <button id="tabReturnMenuBtn" class="tab-opt-btn">RETURN TO MAIN MENU</button>
           <button id="tabCloseGameBtn" class="tab-opt-btn danger">CLOSE GAME</button>
@@ -187,6 +195,11 @@
       </div>
 
       <!-- View 2: Categorized Live Controls Reference -->
+      <div id="tabEvidenceView" class="tab-view hidden">
+        <p>Optional evidence · Documents, notes and emails tell the story behind the shifts. Some discoveries open new story paths and endings.</p>
+        <div id="evidenceList" class="tab-controls-scroll"></div>
+        <button id="evidenceBack" class="tab-opt-btn">BACK</button>
+      </div>
       <div id="tabControlsView" class="tab-view hidden">
         <div id="tabControlsList" class="tab-controls-scroll"></div>
         <div class="tab-footer-actions">

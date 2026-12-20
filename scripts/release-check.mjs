@@ -27,5 +27,6 @@ for (const name of models) {
 for (const file of ['index.html', 'css/style.css', 'js/main.js', 'server/package-lock.json']) {
   assert.ok(existsSync(join(root, file)), file);
 }
+run(['scripts/test-office.mjs']);
 run(['server/test_server_logic.mjs']);
 console.log('Release checks passed.');
