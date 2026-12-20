@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>5 NIGHTS AT SHORNJAYS</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' fill='%23040404'/><rect x='2' y='2' width='12' height='12' fill='none' stroke='%23882020' stroke-width='2'/><rect x='5' y='6' width='2' height='2' fill='%23dcdcdc'/><rect x='9' y='6' width='2' height='2' fill='%23dcdcdc'/></svg>">
+  <link rel="stylesheet" href="./css/style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- MINIMALIST FNAF-INSPIRED MAIN MENU (LIVE 3D SHORN ON RIGHT, VERTICAL OPTIONS ON LEFT) -->
+  <div id="menu" class="fnaf-menu">
+    <div id="menuStaticOverlay" aria-hidden="true"></div>
+    <div id="menuScanBand" aria-hidden="true"></div>
+    <div class="fnaf-menu-left">
+      <div class="fnaf-title" aria-label="5 Nights at Shornjays">
+        <span>5</span>
+        <span>Nights</span>
+        <span>at</span>
+        <span>Shornjays</span>
+      </div>
+      <nav class="fnaf-nav" aria-label="Main Menu">
+        <button id="menuNewGameBtn" class="fnaf-opt selected" data-menu-idx="0">
+          <span class="fnaf-caret">&gt;&gt;</span>
+          <span class="fnaf-opt-label">New Game</span>
+        </button>
+        <button id="menuContinueBtn" class="fnaf-opt" data-menu-idx="1">
+          <span class="fnaf-caret">&gt;&gt;</span>
+          <span class="fnaf-opt-label">Continue</span>
+          <span id="menuContinueSub" class="fnaf-opt-sub"></span>
+        </button>
+        <button id="menuMultiplayerBtn" class="fnaf-opt" data-menu-idx="2">
+          <span class="fnaf-caret">&gt;&gt;</span>
+          <span class="fnaf-opt-label">Multiplayer</span>
+        </button>
+        <button id="menuDevNightBtn" class="fnaf-opt hidden" data-menu-idx="3">
+          <span class="fnaf-caret">&gt;&gt;</span>
+          <span class="fnaf-opt-label">Dev Night Shift</span>
+        </button>
+      </nav>
+      <div id="menuNotice" class="fnaf-notice"></div>
+    </div>
+    <div class="fnaf-footer-left">v1.5</div>
+    <div class="fnaf-footer-right">SHORNJAYS SECURITY SYSTEM</div>
+  </div>
+
+  <!-- MINIMAL OPENING DRIVE OVERLAY (NO PERSISTENT CONTROL SPAM) -->
+  <div id="openingHud" class="hidden">
+    <div id="openingTopLeft">
+      <strong id="openingCaption">7 PM — FOREST ROAD</strong>
+      <span class="sub" id="openingSubStatus"></span>
+    </div>
+  </div>
+
+  <!-- SMOOTH SCENE FADE & HAT-REMOVAL TRANSITION CURTAIN -->
+  <div id="sceneFade"></div>
+  <div id="transitionBanner" class="hidden">12 AM — REMOVING HOLIDAY HATS · BEGINNING NIGHT SHIFT...</div>
+
+  <!-- CLEAN IN-GAME HUD (ZERO PERSISTENT CONTROL INSTRUCTIONS) -->
+  <div id="hud" class="hidden">
+    <div id="topbar">
+      <div id="topLeftBox" class="readout">
+        <strong id="hudShiftLabel">NIGHT 1</strong> &nbsp; <strong id="hudClock">12 AM</strong>
+        <span class="sub" id="hudLocation">1F — SECURITY OFFICE</span>
+      </div>
+
+      <!-- Night Shift Right Panel -->
+      <div id="nightStatsBox" class="readout" style="text-align:right">
+        TEMP <strong id="hudTemp" class="status-ok">24°C</strong> &nbsp;·&nbsp; COOLER <strong id="hudCooler">OFF</strong>
+        <div class="sys-strip" id="hudSysStrip"></div>
+      </div>
+
+      <!-- Evening Shift Right Panel -->
+      <div id="dayStatsBox" class="readout day-theme hidden" style="text-align:right">
+        CLUES <strong id="hudClues" style="color:#7ce084">0 / 8</strong>
+        <span class="sub" id="hudHandoverTask">HANDOVER: COLLECT DOCS AT 1F PRINTER</span>
+      </div>
+
+      <!-- Developer Testing Mode Right Panel (Dev Mode ONLY) -->
+      <div id="devStatsBox" class="readout dev-theme hidden" style="text-align:right">
+        <strong>DEVELOPER TEST LAB</strong> &nbsp;·&nbsp; <span id="devPlayerState" style="color:#8ef5c8">INVISIBLE</span>
+        <span class="sub" id="devHudControlsLine">[V] FREECAM: OFF (6.5 m/s) · [B] DEBUG TOOLS · [P] FREEZE AI</span>
+      </div>
+    </div>
+
+    <!-- Developer Subtle AI Event Feed (Dev Mode ONLY) -->
+    <div id="devEventFeed" class="hidden"></div>
+
+    <!-- Collapsible Developer Debugging Tools Panel ([B] in Dev Mode ONLY) -->
+    <div id="devDebugPanel" class="hidden">
+      <div class="dev-panel-hdr">
+        <span>DEVELOPER AI DEBUGGER</span>
+        <button id="devClosePanelBtn" class="dev-mini-btn">HIDE [B]</button>
+      </div>
+      <div class="dev-btn-grid">
+        <button id="devFreezeBtn" class="dev-mini-btn">FREEZE AI [P]</button>
+        <button id="devResetAiBtn" class="dev-mini-btn">RESET AI</button>
+        <button id="devFreecamBtn" class="dev-mini-btn">FREECAM [V]: OFF</button>
+        <button id="devVisBtn" class="dev-mini-btn active">AI VISIBLE: ON</button>
+        <button id="devPathsBtn" class="dev-mini-btn">NAV PATHS: OFF</button>
+        <button id="devRangesBtn" class="dev-mini-btn">RANGES: OFF</button>
+      </div>
+      <div class="dev-speed-row">
+        <span>FREECAM SPEED: <strong id="devSpeedLabel">6.5 m/s</strong></span>
+        <div>
+          <button id="devSpeedDownBtn" class="dev-mini-btn">-</button>
+          <button id="devSpeedUpBtn" class="dev-mini-btn">+</button>
+        </div>
+      </div>
+      <div class="dev-subhdr">TELEPORT FLOOR / ROOM</div>
+      <div class="dev-tp-grid">
+        <button id="devTp1Office" class="dev-mini-btn">1F OFFICE</button>
+        <button id="devTp1Main" class="dev-mini-btn">1F MAIN</button>
+        <button id="devTp2Hall" class="dev-mini-btn">2F HALL</button>
+        <button id="devTp2Bailey" class="dev-mini-btn">2F BAILEY'S</button>
+      </div>
+      <div class="dev-subhdr">TEST OFFICE DOORS &amp; EVENTS</div>
+      <div class="dev-tp-grid">
+        <button id="devTestNDoor" class="dev-mini-btn">N-DOOR</button>
+        <button id="devTestEDoor" class="dev-mini-btn">E-DOOR</button>
+        <button id="devTestVent" class="dev-mini-btn">VENT</button>
+        <button id="devTestCooler" class="dev-mini-btn">COOLER</button>
+      </div>
+      <div style="margin-top:5px;display:grid;grid-template-columns:1fr 1fr;gap:5px">
+        <button id="devTestEnragedBtn" class="dev-mini-btn">TEST ENRAGED DAVUD</button>
+        <button id="devOpenWinXsBtn" class="dev-mini-btn">OPEN WINDOWS XS</button>
+      </div>
+      <div class="dev-subhdr">LIVE AI STATUS</div>
+      <div id="devAiTable"></div>
+    </div>
+
+    <div id="crosshair"></div>
+    <div id="prompt" class="hidden"></div>
+    <div id="toast"></div>
+
+    <!-- Non-blocking Office Arrival Deepwoken Team Subtitle Bar -->
+    <div id="introSubtitleBar" class="hidden">
+      <strong id="introSubSpeaker">BAILEY</strong>
+      <span id="introSubText"></span>
+    </div>
+
+    <!-- Day / Evening Shift Dialogue & Inspection Box -->
+    <div id="dialogueBox" class="hidden">
+      <div id="dialogueSpeaker">BAILEY</div>
+      <div id="dialogueText"></div>
+      <div id="dialogueHint">CLOSE</div>
+    </div>
+
+    <div id="bottomBar">
+      <div></div>
+      <div id="strobeHud" class="hidden">[F] VENT FLASH STROBE: READY</div>
+    </div>
+
+    <!-- Multiplayer Spectator Overlay (Eliminated player watches surviving teammates / CCTV) -->
+    <div id="spectatorHud" class="hidden">
+      <div class="spec-title">ELIMINATED — SPECTATING: <strong id="spectatorTargetName">SURVIVOR</strong></div>
+      <div class="spec-sub" id="spectatorSubText">[Q / E] SWITCH SURVIVOR · [C] VIEW CCTV · SURVIVE TO 6 AM TO RETURN NEXT NIGHT</div>
+    </div>
+  </div>
+
+  <!-- DEDICATED TAB SYSTEM & CONTROLS MENU ([TAB]) -->
+  <div id="tabMenuModal" class="modal-backdrop hidden">
+    <div class="tab-window">
+      <div class="tab-header">
+        <span id="tabMenuTitle">SYSTEM MENU</span>
+        <button id="tabResumeBtn" class="tab-close-btn">RESUME</button>
+      </div>
+
+      <!-- View 1: Main 3 Options -->
+      <div id="tabMainView" class="tab-view">
+        <div class="tab-save-info" id="tabSaveInfo">NIGHT 1 // PROGRESS SAVED</div>
+        <div class="tab-menu-list">
+          <button id="tabControlsBtn" class="tab-opt-btn">CONTROLS</button>
+          <button id="tabReturnMenuBtn" class="tab-opt-btn">RETURN TO MAIN MENU</button>
+          <button id="tabCloseGameBtn" class="tab-opt-btn danger">CLOSE GAME</button>
+        </div>
+      </div>
+
+      <!-- View 2: Categorized Live Controls Reference -->
+      <div id="tabControlsView" class="tab-view hidden">
+        <div id="tabControlsList" class="tab-controls-scroll"></div>
+        <div class="tab-footer-actions">
+          <button id="tabControlsBackBtn" class="tab-opt-btn">BACK</button>
+        </div>
+      </div>
+
+      <!-- View 3: Confirm Return to Main Menu -->
+      <div id="tabConfirmView" class="tab-view hidden">
+        <p class="tab-msg">Return to the Main Menu? Your current shift progression and discovered data will be saved.</p>
+        <div class="tab-footer-actions">
+          <button id="tabConfirmReturnBtn" class="tab-opt-btn primary">CONFIRM RETURN</button>
+          <button id="tabCancelReturnBtn" class="tab-opt-btn">CANCEL</button>
+        </div>
+      </div>
+
+      <!-- View 4: Browser Close Fallback -->
+      <div id="tabCloseView" class="tab-view hidden">
+        <p class="tab-msg">Your browser prevented this page from closing automatically. Your progress has been saved — press <strong>Ctrl+W</strong> (or <strong>Cmd+W</strong> on macOS) or close this browser tab manually to exit.</p>
+        <div class="tab-footer-actions">
+          <button id="tabCloseBackBtn" class="tab-opt-btn">BACK</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PHYSICAL SECURITY DESK COMPUTER: WINDOWS XS OPERATING SYSTEM -->
+  <div id="windowsXsOverlay" class="hidden">
+    <div class="xs-crt-bezel">
+      <div id="xsDesktop" class="xs-desktop">
+        <div class="xs-wallpaper-mark" aria-hidden="true">
+          <strong>Windows XS</strong>
+          <span>SHORNJAYS WORKSTATION</span>
+        </div>
+
+        <!-- Desktop Application Icons -->
+        <div class="xs-icon-col">
+          <button id="xsIconStore" class="xs-desktop-icon" type="button">
+            <span class="xs-ico xs-ico-store"></span>
+            <span class="xs-ico-label">Store</span>
+          </button>
+
+          <button id="xsIconEmails" class="xs-desktop-icon" type="button">
+            <span class="xs-ico xs-ico-mail">
+              <span id="xsIconEmailsBadge" class="xs-ico-badge hidden">0</span>
+            </span>
+            <span class="xs-ico-label">Emails</span>
+          </button>
+
+          <button id="xsIconCameras" class="xs-desktop-icon" type="button">
+            <span class="xs-ico xs-ico-cam"></span>
+            <span id="xsIconCamLabel" class="xs-ico-label">Security Cameras</span>
+          </button>
+
+          <button id="xsIconUpdate" class="xs-desktop-icon" type="button">
+            <span class="xs-ico xs-ico-update"></span>
+            <span class="xs-ico-label">Update Status</span>
+          </button>
+
+          <button id="xsIconLogOff" class="xs-desktop-icon" type="button">
+            <span class="xs-ico xs-ico-exit"></span>
+            <span class="xs-ico-label">Log Off PC</span>
+          </button>
+        </div>
+
+        <!-- App Window 1: Store (Empty Storefront, Extensible) -->
+        <div id="xsWinStore" class="xs-window hidden" style="left:135px;top:42px;width:540px;height:360px;">
+          <div class="xs-titlebar">
+            <span class="xs-win-title">Store — Shornjays Catalog</span>
+            <div class="xs-win-btns">
+              <button type="button" class="xs-win-btn" data-xs-min title="Minimize">_</button>
+              <button type="button" class="xs-win-btn xs-win-close" data-xs-close title="Close">X</button>
+            </div>
+          </div>
+          <div class="xs-menubar">
+            <span>File</span><span>Catalog</span><span>Help</span>
+            <span class="xs-addr-bar">xs://store.shornjays.local/catalog</span>
+          </div>
+          <div class="xs-store-layout">
+            <div class="xs-store-sidebar">
+              <div class="xs-side-hdr">CATEGORIES</div>
+              <button type="button" class="xs-cat-btn active" data-xs-store-cat="all">All Items (0)</button>
+              <button type="button" class="xs-cat-btn" data-xs-store-cat="equipment">Equipment (0)</button>
+              <button type="button" class="xs-cat-btn" data-xs-store-cat="upgrades">Upgrades (0)</button>
+            </div>
+            <div id="xsStoreBody" class="xs-store-body"></div>
+          </div>
+          <div class="xs-statusbar">
+            <span>Storefront Status: Connected</span>
+            <span>0 items available</span>
+          </div>
+        </div>
+
+        <!-- App Window 2: Emails (XS Mail Client) -->
+        <div id="xsWinEmails" class="xs-window hidden" style="left:165px;top:30px;width:min(760px,calc(100% - 190px));height:min(470px,calc(100% - 92px));">
+          <div class="xs-titlebar">
+            <span class="xs-win-title">XS Mail — security@shornjays.local</span>
+            <div class="xs-win-btns">
+              <button type="button" class="xs-win-btn" data-xs-min title="Minimize">_</button>
+              <button type="button" class="xs-win-btn xs-win-close" data-xs-close title="Close">X</button>
+            </div>
+          </div>
+          <div class="xs-menubar">
+            <span>Inbox</span>
+            <span id="xsEmailUnreadText" class="xs-mail-count">0 messages</span>
+          </div>
+          <div class="xs-mail-layout">
+            <div id="xsEmailList" class="xs-email-list"></div>
+            <div id="xsEmailReader" class="xs-email-reader"></div>
+          </div>
+          <div class="xs-statusbar">
+            <span>Mail Server: shornjays.local</span>
+            <span>XS Mail v2.1</span>
+          </div>
+        </div>
+
+        <!-- App Dialog: Security Cameras Locked (Evening Shift) -->
+        <div id="xsWinCamLock" class="xs-window xs-dialog hidden" style="left:230px;top:125px;width:410px;">
+          <div class="xs-titlebar">
+            <span class="xs-win-title">CCTV-Net — System Inactive</span>
+            <div class="xs-win-btns">
+              <button type="button" class="xs-win-btn xs-win-close" data-xs-close title="Close">X</button>
+            </div>
+          </div>
+          <div class="xs-dialog-body">
+            <div class="xs-dialog-icon">!</div>
+            <div>
+              <strong>Surveillance System Offline</strong>
+              <p>The Shornjays security camera network is not active during the Evening Shift. Feeds automatically unlock when the Night Shift begins at <strong>12 AM</strong>.</p>
+            </div>
+          </div>
+          <div class="xs-dialog-actions">
+            <button id="xsCamLockOkBtn" type="button" class="xs-classic-btn">OK</button>
+          </div>
+        </div>
+
+        <!-- App Window 3: Live 3D Security Cameras (Night Shift ONLY!) -->
+        <div id="xsWinCameras" class="xs-window xs-cam-win maximized hidden" style="left:112px;top:16px;width:min(900px,calc(100% - 130px));height:min(540px,calc(100% - 66px));">
+          <div class="xs-titlebar">
+            <span class="xs-win-title">CCTV-Net v3.4 — Shornjays Surveillance</span>
+            <div class="xs-win-btns">
+              <button id="xsCctvMaxBtn" type="button" class="xs-win-btn" title="Maximize / Restore">❐</button>
+              <button type="button" class="xs-win-btn" data-xs-min title="Minimize">_</button>
+              <button type="button" class="xs-win-btn xs-win-close" data-xs-close title="Close">X</button>
+            </div>
+          </div>
+          <div class="xs-cctv-body">
+            <div class="xs-cctv-feed-wrap">
+              <canvas id="xsCctvCanvas" width="640" height="360"></canvas>
+              <div class="xs-cctv-hud-tl">
+                <div><span class="rec-dot"></span><strong id="cctvCamName">1F-01 // MAIN HALL</strong></div>
+                <div class="xs-cctv-sub">SHORNJAYS CCTV-NET &nbsp;·&nbsp; <span id="cctvClock">12 AM</span></div>
+              </div>
+              <div id="cctvSignalLost" class="hidden">SIGNAL INTERFERENCE</div>
+
+              <!-- Compact Corner Camera Map Overlay (Preserves exact 380:210 aspect ratio!) -->
+              <div class="xs-cctv-map-overlay">
+                <div class="xs-cctv-map-hdr">
+                  <span>2-FLOOR MAP</span>
+                  <div class="floor-btn-group">
+                    <button id="cctvFloor1Btn" type="button" class="floor-tab active">1F</button>
+                    <button id="cctvFloor2Btn" type="button" class="floor-tab">2F</button>
+                  </div>
+                </div>
+                <div class="xs-cctv-map-box">
+                  <div class="map-stage" id="cctvMapStage">
+                    <canvas id="cctvMapCanvas" class="floor-canvas" width="380" height="210"></canvas>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- App Window 4: Deepwoken Build 4.8 Evening Update Review -->
+        <div id="xsWinUpdate" class="xs-window hidden" style="left:155px;top:48px;width:min(620px,calc(100% - 180px));height:min(410px,calc(100% - 100px));">
+          <div class="xs-titlebar">
+            <span class="xs-win-title">Deepwoken Build 4.8 — Evening Handover Status</span>
+            <div class="xs-win-btns">
+              <button type="button" class="xs-win-btn" data-xs-min title="Minimize">_</button>
+              <button type="button" class="xs-win-btn xs-win-close" data-xs-close title="Close">X</button>
+            </div>
+          </div>
+          <div class="xs-menubar">
+            <span>Build</span><span>Checklist</span><span>Handover</span>
+            <span class="xs-addr-bar">xs://dev.shornjays.local/build-4.8</span>
+          </div>
+          <div id="xsUpdateBody" class="xs-update-body"></div>
+          <div class="xs-update-footer">
+            <span id="xsUpdateStatusTxt" class="xs-update-status">PENDING EVENING SHIFT SIGN-OFF</span>
+            <button id="xsUpdateConfirmBtn" type="button" class="xs-classic-btn">CONFIRM UPDATE REVIEW</button>
+          </div>
+        </div>
+
+        <!-- Start Menu -->
+        <div id="xsStartMenu" class="xs-start-menu hidden">
+          <div class="xs-start-banner">WINDOWS XS</div>
+          <div class="xs-start-items">
+            <button type="button" class="xs-start-item" data-xs-launch="cameras">Security Cameras (CCTV-Net)</button>
+            <button type="button" class="xs-start-item" data-xs-launch="emails">Emails (XS Mail)</button>
+            <button type="button" class="xs-start-item" data-xs-launch="update">Update Status (Build 4.8)</button>
+            <button type="button" class="xs-start-item" data-xs-launch="store">Store</button>
+            <div class="xs-start-sep"></div>
+            <button type="button" class="xs-start-item" data-xs-launch="logoff">Log Off Security PC</button>
+          </div>
+        </div>
+
+        <!-- Bottom Windows XS Taskbar -->
+        <div id="xsTaskbar" class="xs-taskbar">
+          <button id="xsStartBtn" type="button" class="xs-start-btn">Start</button>
+          <div id="xsTaskbarWindows" class="xs-taskbar-windows"></div>
+          <div class="xs-tray">
+            <span id="xsTrayShift" class="xs-tray-item">EVENING SHIFT</span>
+            <button id="xsTrayMail" type="button" class="xs-tray-item xs-tray-btn">MAIL</button>
+            <span id="xsTrayClock" class="xs-tray-clock">7 PM</span>
+          </div>
+        </div>
+
+        <div class="xs-crt-scanlines" aria-hidden="true"></div>
+      </div>
+
+      <!-- Physical CRT Monitor Bottom Bezel Controls -->
+      <div class="xs-bezel-bar">
+        <span id="xsBezelBrand" class="xs-bezel-brand">SHORNJAYS MONITOR-17 // WINDOWS XS</span>
+        <button id="xsMonitorPowerBtn" type="button" class="xs-power-btn">
+          <span class="xs-power-led"></span> STEP AWAY [ESC]
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TWO-FLOOR OVERHEAD MAP MODAL ([M]) -->
+  <div id="mapModal" class="modal-backdrop hidden">
+    <div class="window" style="width:min(620px,95vw)">
+      <div class="floor-tabs">
+        <h2 style="border:none;margin:0;padding:0">SHORNJAYS FLOOR PLAN</h2>
+        <div class="floor-btn-group">
+          <button id="mapFloor1Btn" class="floor-tab active">1F (OFFICE)</button>
+          <button id="mapFloor2Btn" class="floor-tab">2F (SUITES)</button>
+        </div>
+      </div>
+      <div class="map-stage" style="height:310px">
+        <canvas id="overheadMapCanvas" class="floor-canvas" width="560" height="310"></canvas>
+      </div>
+      <div class="map-legend">
+        <span><span class="legend-sq" style="background:#3bd652"></span>You</span>
+        <span id="legendNpcItem"><span class="legend-sq" style="background:#64a8ff"></span>Staff (Day)</span>
+        <span><span class="legend-sq" style="background:#9a9ea4"></span>Door / Stairs</span>
+        <span><span class="legend-sq" style="background:#687478;border:1px dashed #cfd8dc"></span>Vent Duct</span>
+      </div>
+      <div class="actions">
+        <button id="closeMapBtn" class="primary">CLOSE MAP</button>
+        <button id="mapSwitchModeBtn" class="day-btn">SWITCH SHIFT</button>
+        <button id="mapDevNightBtn" class="dev-btn hidden">DEV NIGHT SHIFT</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SECURITY ROOM VAULT KEYPAD MODAL (Code 2568 unlocks Developer Testing Mode) -->
+  <div id="vaultModal" class="modal-backdrop hidden">
+    <div class="window" style="width:min(380px,92vw);text-align:center">
+      <h2>SECURITY ROOM VAULT</h2>
+      <p style="font-size:12px;color:#93aba6;margin-top:0">RESTRICTED MAINTENANCE SAFE // 4-DIGIT PIN</p>
+      <div id="vaultDisplay">_ _ _ _</div>
+      <div id="vaultFeedback">ENTER 4-DIGIT ACCESS CODE</div>
+      <div id="vaultKeypad" class="vault-keypad">
+        <button class="vault-key" data-digit="1">1</button>
+        <button class="vault-key" data-digit="2">2</button>
+        <button class="vault-key" data-digit="3">3</button>
+        <button class="vault-key" data-digit="4">4</button>
+        <button class="vault-key" data-digit="5">5</button>
+        <button class="vault-key" data-digit="6">6</button>
+        <button class="vault-key" data-digit="7">7</button>
+        <button class="vault-key" data-digit="8">8</button>
+        <button class="vault-key" data-digit="9">9</button>
+        <button id="vaultClearBtn" class="vault-key danger">CLR</button>
+        <button class="vault-key" data-digit="0">0</button>
+        <button id="vaultEnterBtn" class="vault-key primary">OK</button>
+      </div>
+      <div class="actions" style="margin-top:12px">
+        <button id="vaultLaunchDevBtn" class="dev-btn hidden">QUEUE DEV NIGHT SHIFT</button>
+        <button id="closeVaultBtn">CLOSE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LIVE MAINTENANCE REPAIR MINIGAME WINDOW -->
+  <div id="repairPanel" class="modal-backdrop hidden">
+    <div class="window">
+      <h2 id="repairTitle">SYSTEM REPAIR</h2>
+      <div id="repairContent"></div>
+      <div class="actions">
+        <button id="closeRepairBtn" class="danger">ABORT REPAIR</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- FULL-SCREEN STRETCHED-TO-FILL FACE JUMPSCARE OVERLAY -->
+  <div id="jumpscareOverlay" class="hidden">
+    <img id="jumpscareImg" alt="">
+    <div id="jumpscareScanlines"></div>
+  </div>
+
+  <!-- NIGHT 5 ENDING OBJECTIVE BAR (Hidden during normal gameplay!) -->
+  <div id="endingObjectiveHud" class="hidden"></div>
+
+  <!-- NIGHT 5 6:00 AM ENDING CHOICE MODAL (THE BRIDGE ONLY SHOWN IF RYAN'S NOTE WAS FOUND!) -->
+  <div id="night5ChoiceModal" class="modal-backdrop hidden">
+    <div class="window ending-choice-win">
+      <div class="ending-choice-kicker">6:00 AM · NIGHT 5 SURVIVED</div>
+      <h1 class="ending-choice-title">FINAL DECISION</h1>
+      <p id="night5ChoiceDesc" class="ending-choice-desc"></p>
+      <div class="ending-choice-list">
+        <button id="chooseBadEndingBtn" type="button" class="ending-choice-btn danger">
+          <strong>BURN DOWN SHORNJAYS</strong>
+          <span>Find fuel and a lighter inside the building and set the facility ablaze before the Deepwoken update ships.</span>
+        </button>
+        <button id="chooseGoodEndingBtn" type="button" class="ending-choice-btn good hidden">
+          <strong>FOLLOW RYAN THOMAS'S WARNING — THE BRIDGE</strong>
+          <span>Grab fuel and a lighter, take your car back down the forest road, and burn the Old Timber Bridge before Shorn crosses.</span>
+        </button>
+      </div>
+      <div id="night5VoteStatus" class="hidden"></div>
+    </div>
+  </div>
+
+  <!-- PRIVATE MULTIPLAYER LOBBY & WAITING ROOM (NO PUBLIC SERVER BROWSER / NO IP EXPOSURE) -->
+  <div id="mpModal" class="modal-backdrop hidden">
+    <div class="window mp-window">
+      <div class="tab-header">
+        <span id="mpModalTitle">PRIVATE MULTIPLAYER // CO-OP</span>
+        <button id="mpCloseBtn" type="button" class="tab-close-btn">CLOSE</button>
+      </div>
+
+      <!-- View 1: Create or Join Private Lobby -->
+      <div id="mpEntryView" class="mp-view">
+        <p class="mp-desc">Play cooperatively with invited friends via the central Shornjays server. No public server list — join strictly by private invite code.</p>
+
+        <div class="mp-field-row">
+          <label for="mpNameInput">DISPLAY NAME</label>
+          <input id="mpNameInput" type="text" maxlength="16" placeholder="Guard" autocomplete="off">
+        </div>
+
+        <div class="mp-split">
+          <div class="mp-panel">
+            <div class="mp-panel-hdr">CREATE PRIVATE LOBBY</div>
+            <div class="mp-field-row">
+              <label for="mpMaxPlayersSelect">MAX PLAYERS</label>
+              <select id="mpMaxPlayersSelect">
+                <option value="2">2 Players</option>
+                <option value="3">3 Players</option>
+                <option value="4" selected>4 Players</option>
+              </select>
+            </div>
+            <button id="mpCreateBtn" type="button" class="tab-opt-btn primary" style="width:100%">CREATE LOBBY</button>
+          </div>
+
+          <div class="mp-panel">
+            <div class="mp-panel-hdr">JOIN BY INVITE CODE</div>
+            <div class="mp-field-row">
+              <label for="mpCodeInput">6-CHAR CODE</label>
+              <input id="mpCodeInput" type="text" maxlength="8" placeholder="ABC123" autocomplete="off" style="text-transform:uppercase;letter-spacing:3px">
+            </div>
+            <button id="mpJoinBtn" type="button" class="tab-opt-btn" style="width:100%">JOIN LOBBY</button>
+          </div>
+        </div>
+
+        <div id="mpReconnectRow" class="mp-reconnect-row hidden">
+          <span id="mpReconnectLabel">ACTIVE SESSION DETECTED</span>
+          <button id="mpReconnectBtn" type="button" class="dev-mini-btn active">RECONNECT</button>
+        </div>
+
+        <details class="mp-server-details">
+          <summary>SERVER ENDPOINT (OPTIONAL)</summary>
+          <div class="mp-field-row" style="margin-top:6px">
+            <input id="mpServerUrlInput" type="text" placeholder="https://your-shornjays-server.example.com" autocomplete="off">
+            <button id="mpSaveServerBtn" type="button" class="dev-mini-btn">SAVE</button>
+          </div>
+        </details>
+
+        <div id="mpErrorMsg" class="mp-error"></div>
+      </div>
+
+      <!-- View 2: Waiting Room -->
+      <div id="mpWaitingView" class="mp-view hidden">
+        <div class="mp-code-bar">
+          <div>
+            <div class="mp-code-lbl">PRIVATE INVITE CODE</div>
+            <div id="mpLobbyCodeText" class="mp-code-val">------</div>
+          </div>
+          <div class="mp-code-actions">
+            <button id="mpCopyCodeBtn" type="button" class="dev-mini-btn">COPY CODE</button>
+            <span id="mpLobbyMeta" class="mp-meta-badge">1 / 4 · OPEN</span>
+          </div>
+        </div>
+
+        <div class="mp-panel-hdr" style="margin-top:10px">CONNECTED SECURITY STAFF</div>
+        <div id="mpPlayerList" class="mp-player-list"></div>
+
+        <div id="mpHostControls" class="mp-host-controls hidden">
+          <div class="mp-host-row">
+            <label for="mpLobbyMaxSelect">SLOTS</label>
+            <select id="mpLobbyMaxSelect">
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+            </select>
+            <label class="mp-chk-lbl">
+              <input id="mpSkipOpeningChk" type="checkbox"> Skip 90s Opening Drive
+            </label>
+          </div>
+          <div class="mp-actions-row">
+            <button id="mpStartGameBtn" type="button" class="tab-opt-btn primary">START GAME</button>
+            <button id="mpCloseLobbyBtn" type="button" class="tab-opt-btn danger">CLOSE LOBBY</button>
+          </div>
+        </div>
+
+        <div class="mp-actions-row" style="margin-top:10px">
+          <button id="mpReadyBtn" type="button" class="tab-opt-btn">MARK READY</button>
+          <button id="mpLeaveLobbyBtn" type="button" class="tab-opt-btn">LEAVE LOBBY</button>
+        </div>
+
+        <div id="mpWaitingStatus" class="mp-waiting-status"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- DEDICATED NIGHT 5 ENDING TITLE SCREEN ("SHORN ESCAPES" / "THE BRIDGE") -->
+  <div id="endingScreen" class="hidden">
+    <div class="ending-screen-inner">
+      <div id="endingBadge" class="ending-badge">CANON BAD ENDING</div>
+      <h1 id="endingTitle" class="ending-main-title">SHORN ESCAPES</h1>
+      <p id="endingSummary" class="ending-summary"></p>
+      <div class="ending-actions">
+        <button id="endingMenuBtn" type="button" class="tab-opt-btn">RETURN TO MAIN MENU</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GAME OVER / 6 AM VICTORY -->
+  <div id="gameover" class="modal-backdrop hidden">
+    <div class="window">
+      <h1 id="endTitle">CAUGHT</h1>
+      <p id="endTime" style="letter-spacing:2px;color:#cfd9d4"></p>
+      <div class="recap-box">
+        <div id="endSummary"></div>
+        <div id="endTip" class="recap-tip"></div>
+      </div>
+      <div class="actions">
+        <button id="restartBtn" class="primary">RETRY NIGHT SHIFT</button>
+        <button id="tryDayBtn" class="day-btn">EVENING SHIFT</button>
+        <button id="devNightEndBtn" class="dev-btn hidden">DEV NIGHT SHIFT</button>
+        <button id="menuReturnBtn">MAIN MENU</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
