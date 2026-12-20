@@ -1584,6 +1584,102 @@ function attachWorkplaceHandProps(leftArmPivot, rightArmPivot, mugHex = 0xa83232
  * Creates a distinct low-poly PS1 Security-Worker Multiplayer Avatar (Slots 0..3).
  * NEVER uses Rohan, Bailey, Davud, Arkin, Sanjay, or Shorn models — preserves cast identity!
  */
+// Painted skin details for the multiplayer guards. UV center faces forward.
+function makePlayerFaceTexture(base, shadow, light, hair, variant) {
+  return makeCanvasTexture(256, 256, (ctx) => {
+    ctx.scale(2, 2);
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, 128, 128);
+    const wash = (x, y, rx, ry, color, opacity) => {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(rx, ry);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      g.addColorStop(0, color);
+      g.addColorStop(1, 'transparent');
+      ctx.globalAlpha = opacity;
+      ctx.fillStyle = g;
+      ctx.fillRect(-1, -1, 2, 2);
+      ctx.restore();
+    };
+    wash(64, 48, 25, 20, light, 0.7);
+    wash(30, 75, 18, 33, shadow, 0.8);
+    wash(98, 75, 18, 33, shadow, 0.8);
+    wash(64, 100, 24, 13, shadow, 0.65);
+    wash(46, 74, 11, 8, light, 0.55);
+    wash(82, 74, 11, 8, light, 0.55);
+    wash(64, 67, 5, 13, light, 0.65);
+    wash(59, 72, 4, 8, shadow, 0.65);
+    wash(69, 72, 4, 8, shadow, 0.65);
+    ctx.fillStyle = hair;
+    ctx.fillRect(0, 0, 128, 30);
+    ctx.fillRect(0, 28, 22, 51);
+    ctx.fillRect(106, 28, 22, 51);
+    for (const x of [51, 77]) {
+      wash(x, 61, 11, 8, shadow, 0.85);
+      ctx.strokeStyle = hair;
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x - 6, 54);
+      ctx.quadraticCurveTo(x, 51 + (variant % 2), x + 6, 54);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x - 5.5, 61);
+      ctx.quadraticCurveTo(x, 56.5, x + 5.5, 61);
+      ctx.quadraticCurveTo(x, 64, x - 5.5, 61);
+      ctx.fillStyle = '#b8aaa0';
+      ctx.fill();
+      ctx.fillStyle = '#45352a';
+      ctx.beginPath();
+      ctx.arc(x, 60.7, 2.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#171311';
+      ctx.beginPath();
+      ctx.arc(x, 60.7, 1.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#493329';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x - 5.5, 61);
+      ctx.quadraticCurveTo(x, 56.5, x + 5.5, 61);
+      ctx.stroke();
+      wash(x, 66, 7, 3, shadow, 0.55);
+    }
+    wash(64, 75, 7, 4, shadow, 0.65);
+    ctx.fillStyle = '#604335';
+    for (const x of [60.5, 67.5]) {
+      ctx.beginPath();
+      ctx.ellipse(x, 75, 1.5, 0.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    wash(64, 85, 11, 5, shadow, 0.45);
+    ctx.fillStyle = '#95665b';
+    ctx.beginPath();
+    ctx.moveTo(54, 86);
+    ctx.quadraticCurveTo(59, 83, 64, 85);
+    ctx.quadraticCurveTo(69, 83, 74, 86);
+    ctx.quadraticCurveTo(64, 91, 54, 86);
+    ctx.fill();
+    ctx.strokeStyle = '#543b34';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(54, 86);
+    ctx.quadraticCurveTo(64, 88, 74, 86);
+    ctx.stroke();
+    wash(64, 94, 10, 4, light, 0.5);
+    let seed = 137 + variant * 29;
+    for (let i = 0; i < 1800; i++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const x = 31 + (seed / 4294967296) * 66;
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const y = 36 + (seed / 4294967296) * 63;
+      ctx.fillStyle = y > 79 ? 'rgba(45,31,26,0.13)' : 'rgba(70,45,35,0.055)';
+      ctx.fillRect(x, y, 0.65, 0.65);
+    }
+  });
+}
+
 export function createPlayerAvatarModel(slotIndex = 0, displayName = 'GUARD') {
   const palettes = [
     { jacket: '#233248', trim: '#c8a64b', shirt: '#d8e0e8', pants: '#1a1e26', cap: '#1c283a', skin: '#d8b496', hair: '#2a1f16', badge: '#f0c858' },
@@ -1600,11 +1696,15 @@ export function createPlayerAvatarModel(slotIndex = 0, displayName = 'GUARD') {
   const rig = new THREE.Group();
   root.add(rig);
 
-  const jacketMat = createPS1Material({ color: pal.jacket });
+  const jacketMat = createPS1Material({
+    map: makeGrittyClothTexture(pal.jacket, new THREE.Color(pal.jacket).multiplyScalar(0.68).getStyle(), {
+      seed: 131 + slotIndex * 17, placket: true, pocket: true, darkening: 0.18,
+    }),
+  });
   const trimMat   = createPS1Material({ color: pal.trim });
   const shirtMat  = createPS1Material({ color: pal.shirt });
   const pantsMat  = createPS1Material({ color: pal.pants });
-  const skinMat   = createPS1Material({ color: pal.skin });
+  const skinMat = createPS1Material({ map: makeGrittySkinTexture(pal.skin, skinDark, 73 + slotIndex * 13) });
   const capMat    = createPS1Material({ color: pal.cap });
   const shoeMat   = createPS1Material({ color: 0x16181d });
 
@@ -1650,20 +1750,23 @@ export function createPlayerAvatarModel(slotIndex = 0, displayName = 'GUARD') {
   torsoPivot.add(backStripe);
 
   // Sculpted PS1 security guard head + security cap/beanie
-  const { headGroup } = buildSculptedHumanHead({
+  const { headGroup, faceMat } = buildSculptedHumanHead({
     skin: pal.skin, skinDark, skinLight, cheekTint: skinLight,
     hairColor: pal.hair, eyeColor: '#1f1814', heavyLids: false, browThick: 3, mouth: 'calm',
     headWidth: 0.92, jawWidth: 0.84, noseWidth: 0.034,
   });
+  faceMat.map = makePlayerFaceTexture(pal.skin, skinDark, skinLight, pal.hair, slotIndex);
+  faceMat.needsUpdate = true;
   headGroup.position.set(0, 0.84, 0.01);
   torsoPivot.add(headGroup);
 
-  const capDome = new THREE.Mesh(new THREE.SphereGeometry(0.178, 10, 8), capMat);
+  const capDome = new THREE.Mesh(new THREE.SphereGeometry(0.178, 16, 10), capMat);
   capDome.scale.set(1.00, 0.76, 1.05);
   capDome.position.set(0, 0.105, -0.008);
   headGroup.add(capDome);
   if (slotIndex % 2 === 0) {
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.025, 0.14), createPS1Material({ color: 0x12161c }));
+    const visor = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 8), createPS1Material({ color: 0x12161c }));
+    visor.scale.set(0.125, 0.014, 0.095);
     visor.position.set(0, 0.072, 0.18);
     visor.rotation.x = 0.14;
     const capPatch = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.045, 0.014), trimMat);
@@ -1678,18 +1781,47 @@ export function createPlayerAvatarModel(slotIndex = 0, displayName = 'GUARD') {
   const makeArm = (side) => {
     const p = new THREE.Group();
     p.position.set(side * (torsoW * 0.56), 0.56, 0);
-    const capMesh = new THREE.Mesh(new THREE.SphereGeometry(armR * 1.12, 7, 5), jacketMat);
-    capMesh.position.set(-side * armR * 0.14, -0.014, 0);
-    const sleeveGeo = buildSculptedLimbGeometry(0.56, [
-      [0.00, armR * 0.66, armR * 0.68, 0.004],
-      [0.45, armR * 0.84, armR * 0.86, 0.004],
-      [1.00, armR * 1.04, armR * 1.08, 0.000],
-    ], 7);
-    const sleeve = new THREE.Mesh(sleeveGeo, jacketMat);
-    sleeve.position.y = -0.285;
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(armR * 1.08, 0.105, armR * 1.12), skinMat);
-    hand.position.set(0, -0.59, 0.006);
-    p.add(capMesh, sleeve, hand);
+    const shoulder = new THREE.Mesh(new THREE.SphereGeometry(armR * 1.08, 12, 8), jacketMat);
+    shoulder.scale.set(1, 1.15, 1);
+    shoulder.position.y = -0.015;
+    const upper = new THREE.Mesh(buildSculptedLimbGeometry(0.29, [
+      [0, armR * 0.72, armR * 0.76, 0],
+      [0.45, armR * 0.94, armR * 0.98, 0],
+      [1, armR, armR * 1.02, 0],
+    ], 12), jacketMat);
+    upper.position.y = -0.15;
+    const elbow = new THREE.Group();
+    elbow.position.y = -0.285;
+    elbow.rotation.x = -0.10;
+    const joint = new THREE.Mesh(new THREE.SphereGeometry(armR * 0.73, 10, 8), jacketMat);
+    const forearm = new THREE.Mesh(buildSculptedLimbGeometry(0.27, [
+      [0, armR * 0.57, armR * 0.59, 0],
+      [0.45, armR * 0.78, armR * 0.82, 0],
+      [1, armR * 0.72, armR * 0.76, 0],
+    ], 12), jacketMat);
+    forearm.position.y = -0.13;
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(armR * 0.62, armR * 0.61, 0.036, 12), jacketMat);
+    cuff.position.y = -0.265;
+    const hand = new THREE.Group();
+    hand.position.y = -0.29;
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), skinMat);
+    palm.scale.set(0.038, 0.058, 0.024);
+    palm.position.y = -0.043;
+    hand.add(palm);
+    for (let i = 0; i < 4; i++) {
+      const finger = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), skinMat);
+      finger.scale.set(0.009, [0.031, 0.038, 0.036, 0.028][i], 0.010);
+      finger.position.set((i - 1.5) * 0.016, -0.092, 0.003);
+      finger.rotation.x = -0.16;
+      hand.add(finger);
+    }
+    const thumb = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), skinMat);
+    thumb.scale.set(0.014, 0.036, 0.014);
+    thumb.position.set(-side * 0.036, -0.047, 0.012);
+    thumb.rotation.z = -side * 0.35;
+    hand.add(thumb);
+    elbow.add(joint, forearm, cuff, hand);
+    p.add(shoulder, upper, elbow);
     torsoPivot.add(p);
     return p;
   };
@@ -1709,19 +1841,32 @@ export function createPlayerAvatarModel(slotIndex = 0, displayName = 'GUARD') {
   const makeLeg = (side) => {
     const p = new THREE.Group();
     p.position.set(side * (torsoW * 0.25), 0.86, 0);
-    const hipCap = new THREE.Mesh(new THREE.SphereGeometry(legR * 1.05, 7, 5), pantsMat);
-    hipCap.position.set(0, -0.02, 0);
-    const pantGeo = buildSculptedLimbGeometry(0.79, [
-      [0.00, legR * 0.72, legR * 0.76,  0.000],
-      [0.35, legR * 0.86, legR * 0.90, -0.006],
-      [0.80, legR * 1.02, legR * 1.06,  0.004],
-      [1.00, legR * 1.10, legR * 1.14,  0.000],
-    ], 7);
-    const pant = new THREE.Mesh(pantGeo, pantsMat);
-    pant.position.y = -0.395;
-    const shoe = new THREE.Mesh(new THREE.BoxGeometry(legR * 1.48, 0.088, 0.23), shoeMat);
-    shoe.position.set(0, -0.815, 0.045);
-    p.add(hipCap, pant, shoe);
+    const hipCap = new THREE.Mesh(new THREE.SphereGeometry(legR * 1.02, 12, 8), pantsMat);
+    hipCap.position.y = -0.02;
+    const thigh = new THREE.Mesh(buildSculptedLimbGeometry(0.40, [
+      [0, legR * 0.76, legR * 0.80, 0],
+      [0.55, legR * 1.02, legR * 1.08, 0],
+      [1, legR * 1.08, legR * 1.12, 0],
+    ], 12), pantsMat);
+    thigh.position.y = -0.195;
+    const knee = new THREE.Mesh(new THREE.SphereGeometry(legR * 0.76, 12, 8), pantsMat);
+    knee.position.y = -0.39;
+    const calf = new THREE.Mesh(buildSculptedLimbGeometry(0.39, [
+      [0, legR * 0.70, legR * 0.74, 0],
+      [0.50, legR * 0.88, legR * 0.93, -0.008],
+      [1, legR * 0.76, legR * 0.80, 0],
+    ], 12), pantsMat);
+    calf.position.y = -0.595;
+    const shoe = new THREE.Group();
+    shoe.position.set(0, -0.815, 0.035);
+    const upper = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 8), shoeMat);
+    upper.scale.set(0.068, 0.061, 0.139);
+    upper.position.set(0, 0.012, 0.028);
+    const sole = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 6), createPS1Material({ color: 0x101114 }));
+    sole.scale.set(0.069, 0.023, 0.14);
+    sole.position.set(0, -0.029, 0.029);
+    shoe.add(upper, sole);
+    p.add(hipCap, thigh, knee, calf, shoe);
     rig.add(p);
     return p;
   };
