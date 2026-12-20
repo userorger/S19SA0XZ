@@ -1,1 +1,18 @@
-
+{
+  "name": "shornjays-multiplayer-server",
+  "version": "1.0.0",
+  "description": "Central authoritative private co-op multiplayer server for 5 Nights at Shornjays",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "socket.io": "^4.8.1"
+  }
+}
