@@ -11,7 +11,8 @@
     "imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
       "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
-      "./js/multiplayer_client.js": "./js/multiplayer_client.js?v=mp-fallback-1"
+      "./js/multiplayer_client.js": "./js/multiplayer_client.js?v=mp-fallback-1",
+      "./js/graphics.js": "./js/graphics.js?v=performance-1"
     }
   }
   </script>
@@ -51,7 +52,7 @@
       </nav>
       <div id="menuNotice" class="fnaf-notice"></div>
     </div>
-    <div class="fnaf-footer-left">v1.5</div>
+    <div class="fnaf-footer-left">v1.5 · <button id="menuFpsBtn" class="dev-mini-btn" style="pointer-events:auto" type="button">FRAME LIMIT: 30 FPS</button></div>
     <div class="fnaf-footer-right">SHORNJAYS SECURITY SYSTEM</div>
   </div>
 
@@ -192,6 +193,7 @@
         <div class="tab-menu-list">
           <button id="tabEvidenceBtn" class="tab-opt-btn">EVIDENCE LOG</button>
           <button id="tabControlsBtn" class="tab-opt-btn">CONTROLS</button>
+          <button id="tabFpsBtn" class="tab-opt-btn" type="button">FRAME LIMIT: 30 FPS</button>
           <button id="tabReturnMenuBtn" class="tab-opt-btn">RETURN TO MAIN MENU</button>
           <button id="tabCloseGameBtn" class="tab-opt-btn danger">CLOSE GAME</button>
         </div>
@@ -665,6 +667,6 @@
       window.SHORNJAYS_SERVER_URL = "https://shornjays-multiplayer.onrender.com";
     }
   </script>
-  <script type="module" src="./js/main.js?v=mp-fallback-1"></script>
+  <script type="module" src="./js/main.js?v=performance-1"></script>
 </body>
 </html>

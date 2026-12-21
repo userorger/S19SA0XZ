@@ -622,7 +622,12 @@ export class PS1PostPipeline {
     this.renderWidth = Math.max(256, Math.round(this.targetHeight * aspect));
     this.rt.setSize(this.renderWidth, this.renderHeight);
     this.uniforms.uResolution.value.set(this.renderWidth, this.renderHeight);
-    this.renderer.setSize(width, height, false);
+    // The scene already renders at retro resolution. Keep the post-process
+    // backing canvas small too; CSS scales it to fit the viewport without
+    // spending a full-HD shader pass on every frame.
+    const outputScale = Math.min(1, 480 / Math.max(1, height));
+    this.renderer.setSize(Math.max(1, Math.round(width * outputScale)),
+      Math.max(1, Math.round(height * outputScale)), false);
   }
 
   render(scene, camera, opts = {}) {

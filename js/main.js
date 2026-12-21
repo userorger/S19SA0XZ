@@ -264,6 +264,11 @@ class ShornjaysGame {
     this.keys = {};
     this.clock = new THREE.Clock();
     this.elapsed = 0;
+    this.frameLimit = 30;
+    this.nextFrameAt = null;
+    try {
+      if (localStorage.getItem('shornjays_frame_limit') === '60') this.frameLimit = 60;
+    } catch { /* Storage may be disabled. */ }
 
     this._initRenderer();
     this._initMenuStage();
@@ -1741,6 +1746,22 @@ class ShornjaysGame {
     $('menuContinueBtn').onclick = () => this.continueSavedGame();
     $('menuMultiplayerBtn').onclick = () => this._openMpModal(this.mp.active && Boolean(this.mp.lobbyState));
     $('menuDevNightBtn').onclick = () => this.startDevNightShift();
+
+    const fpsButtons = [$('menuFpsBtn'), $('tabFpsBtn')].filter(Boolean);
+    const updateFpsButtons = () => {
+      for (const button of fpsButtons) {
+        button.textContent = `FRAME LIMIT: ${this.frameLimit} FPS`;
+      }
+    };
+    for (const button of fpsButtons) {
+      button.onclick = () => {
+        this.frameLimit = this.frameLimit === 30 ? 60 : 30;
+        this.nextFrameAt = null;
+        try { localStorage.setItem('shornjays_frame_limit', String(this.frameLimit)); } catch { /* Storage may be disabled. */ }
+        updateFpsButtons();
+      };
+    }
+    updateFpsButtons();
 
     // Private Multiplayer Lobby & Waiting Room buttons
     $('mpCloseBtn').onclick = () => {
@@ -4157,8 +4178,21 @@ class ShornjaysGame {
   // =========================================================================
   // MAIN ANIMATION LOOP
   // =========================================================================
-  _animate() {
-    requestAnimationFrame(() => this._animate());
+  _animate(frameTime) {
+    requestAnimationFrame(time => this._animate(time));
+
+    // Limit both animation updates and rendering. Keep menu screens at 30 FPS
+    // even on high refresh monitors; the simulation uses the time since its
+    // last update, so skipped display frames do not slow the game clock.
+    if (Number.isFinite(frameTime)) {
+      const idle = this.phase === 'menu' || this.phase === 'gameover' || this.phase === 'ending_screen';
+      const interval = 1000 / (idle ? 30 : this.frameLimit);
+      if (this.nextFrameAt === null || frameTime - this.nextFrameAt > interval) {
+        this.nextFrameAt = frameTime;
+      }
+      if (frameTime + 2 < this.nextFrameAt) return;
+      this.nextFrameAt += interval;
+    }
 
     const dt = Math.min(this.clock.getDelta(), 0.05);
     this.elapsed += dt;
