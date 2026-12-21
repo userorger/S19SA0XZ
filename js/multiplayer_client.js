@@ -44,19 +44,21 @@ export class MultiplayerClient {
 
   resolveInitialServerUrl() {
     try {
-      if (typeof window.SHORNJAYS_SERVER_URL === 'string' && window.SHORNJAYS_SERVER_URL.trim()) {
-        return this._cleanUrl(window.SHORNJAYS_SERVER_URL);
-      }
       const params = new URLSearchParams(window.location.search || '');
       const q = params.get('server');
       if (q && /^https?:\/\//i.test(q.trim())) {
         return this._cleanUrl(q);
       }
       const saved = localStorage.getItem(MP_URL_KEY);
-      if (saved && /^https?:\/\//i.test(saved)) {
+      if (saved && /^https?:\/\//i.test(saved) &&
+          !(window.location.hostname.endsWith('.github.io') && this._cleanUrl(saved) === window.location.origin)) {
         return this._cleanUrl(saved);
       }
-      if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+      if (typeof window.SHORNJAYS_SERVER_URL === 'string' && window.SHORNJAYS_SERVER_URL.trim()) {
+        return this._cleanUrl(window.SHORNJAYS_SERVER_URL);
+      }
+      if (!window.location.hostname.endsWith('.github.io') &&
+          (window.location.protocol === 'http:' || window.location.protocol === 'https:')) {
         return this._cleanUrl(window.location.origin);
       }
     } catch { /* ignore */ }
@@ -133,7 +135,21 @@ export class MultiplayerClient {
   async _ensureSocketIoLoaded() {
     if (typeof window.io === 'function') return window.io;
     if (!this.serverUrl) {
-      throw new Error('No multiplayer server endpoint configured. Open the hosted game URL or enter a server address.');
+      throw new Error('Multiplayer needs an online server. Enter its HTTPS address under Server Endpoint.');
+    }
+    // Free Render instances may need about a minute to wake after being idle.
+    if (new URL(this.serverUrl).hostname.endsWith('.onrender.com')) {
+      const deadline = Date.now() + 90000;
+      while (Date.now() < deadline) {
+        try {
+          const response = await fetch(`${this.serverUrl}/health`, {
+            cache: 'no-store', signal: AbortSignal.timeout(8000),
+          });
+          if (response.ok && (await response.json()).service === 'shornjays-mp') break;
+        } catch { /* The hosting service is still waking or unavailable. */ }
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+      if (Date.now() >= deadline) throw new Error('The multiplayer server did not start in time. Try again shortly.');
     }
     const scriptUrl = `${this.serverUrl}/socket.io/socket.io.js`;
     if (this._loadedScriptUrl === scriptUrl && typeof window.io === 'function') return window.io;

@@ -82,6 +82,11 @@ const MIME_TYPES = {
 function handleStaticRequest(req, res) {
   const urlPath = (req.url || '/').split('?')[0];
   if (urlPath === '/health') {
+    const origin = req.headers.origin;
+    if (origin && isOriginAllowed(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify({ status: 'ok', service: 'shornjays-mp' }));
     return;
@@ -127,6 +132,7 @@ function handleStaticRequest(req, res) {
 const server = http.createServer(handleStaticRequest);
 
 const io = new SocketIOServer(server, {
+  allowRequest: (req, cb) => cb(null, isOriginAllowed(req.headers.origin)),
   cors: {
     origin: (origin, cb) => {
       if (isOriginAllowed(origin)) cb(null, true);

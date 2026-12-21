@@ -22,6 +22,16 @@ Then open `http://127.0.0.1:3001` in 2–4 browser tabs (Single-Player also cont
 
 ## Production Deployment & Google Sites Compatibility
 
+### GitHub Pages multiplayer setup
+
+The game is already hosted at `https://userorger.github.io/S19SA0XZ/`. The `render.yaml` blueprint in the repository root creates a Node.js multiplayer service with the correct allowed origin and health check.
+
+[Deploy the multiplayer server on Render](https://render.com/deploy?repo=https://github.com/userorger/S19SA0XZ)
+
+After the service is live, copy its `https://...onrender.com` address into the game's Multiplayer → Server Endpoint field. For friends, share `https://userorger.github.io/S19SA0XZ/?server=YOUR_SERVER_URL` so the endpoint is selected automatically. Create a private lobby and share its six-character code.
+
+The blueprint uses Render's free plan for testing. It may take about a minute to wake after inactivity, and campaign storage on the free instance can be lost on restarts. For persistent campaigns, use a paid instance with a persistent disk and set `DB_PATH` to a file on the disk.
+
 Google Sites can host your homepage/launcher, while the static frontend and persistent multiplayer server run separately:
 
 1. **Multiplayer Backend (Node.js + WSS):** Deploy `FiveNightsAtBaileys/` (running `cd server && npm install && npm start`) to a persistent Node.js host with automatic TLS/WSS (e.g., Render, Railway, Fly.io, or a VPS behind Nginx/Caddy).

@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: shornjays-multiplayer
+    runtime: node
+    plan: free
+    buildCommand: npm ci --prefix server
+    startCommand: node server/index.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: SERVE_STATIC
+        value: "false"
+      - key: ALLOWED_ORIGINS
+        value: https://userorger.github.io
