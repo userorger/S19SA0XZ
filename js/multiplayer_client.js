@@ -72,6 +72,12 @@ export class MultiplayerClient {
   setServerUrl(raw) {
     const cleaned = this._cleanUrl(raw);
     if (cleaned && !/^https?:\/\//i.test(cleaned)) return false;
+    if (cleaned !== this.serverUrl && this.socket) {
+      if (this.active) return false;
+      this.socket.disconnect();
+      this.socket = null;
+      this.connected = false;
+    }
     this.serverUrl = cleaned;
     try {
       if (cleaned) localStorage.setItem(MP_URL_KEY, cleaned);
@@ -193,7 +199,11 @@ export class MultiplayerClient {
 
     await new Promise((resolve, reject) => {
       const sock = ioFn(this.serverUrl, {
-        transports: ['websocket', 'polling'],
+        // Start with HTTP polling so restrictive networks and browsers can
+        // connect even when a WebSocket handshake is blocked. Socket.IO
+        // upgrades automatically when a WebSocket is available.
+        transports: ['polling', 'websocket'],
+        tryAllTransports: true,
         reconnection: true,
         reconnectionAttempts: 8,
         reconnectionDelay: 1200,
@@ -330,7 +340,11 @@ export class MultiplayerClient {
     this.saveDisplayName(displayName);
     const sock = await this.connect();
     return new Promise((resolve) => {
-      sock.emit('lobby:create', { displayName: this.displayName, maxPlayers }, (res) => {
+      sock.timeout(12000).emit('lobby:create', { displayName: this.displayName, maxPlayers }, (err, res) => {
+        if (err) {
+          sock.disconnect();
+          return resolve({ ok: false, error: 'The server did not confirm lobby creation. Please try again.' });
+        }
         if (res?.ok) {
           this.active = true;
           this.lobbyCode = res.lobbyCode;
@@ -354,11 +368,15 @@ export class MultiplayerClient {
     const cleanCode = String(lobbyCode || '').trim().toUpperCase();
     const tokenToUse = explicitToken || (saved && saved.lobbyCode === cleanCode ? saved.token : null);
     return new Promise((resolve) => {
-      sock.emit('lobby:join', {
+      sock.timeout(12000).emit('lobby:join', {
         lobbyCode: cleanCode,
         displayName: this.displayName,
         sessionToken: tokenToUse,
-      }, (res) => {
+      }, (err, res) => {
+        if (err) {
+          sock.disconnect();
+          return resolve({ ok: false, error: 'The server did not confirm your join request. Please try again.' });
+        }
         if (res?.ok) {
           this.active = true;
           this.lobbyCode = res.lobbyCode;

@@ -10,7 +10,8 @@
   {
     "imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+      "./js/multiplayer_client.js": "./js/multiplayer_client.js?v=mp-fallback-1"
     }
   }
   </script>
@@ -664,6 +665,6 @@
       window.SHORNJAYS_SERVER_URL = "https://shornjays-multiplayer.onrender.com";
     }
   </script>
-  <script type="module" src="./js/main.js"></script>
+  <script type="module" src="./js/main.js?v=mp-fallback-1"></script>
 </body>
 </html>
