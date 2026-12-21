@@ -51,8 +51,6 @@ export class ShornjaysWorld {
       sparkLight: null,
       coolerBeacon: null,
       exteriorLotLight: null,
-      carMarkerLight: null,
-      ryanNoteLight: null,
       fireLights: [],
     };
 
@@ -91,7 +89,6 @@ export class ShornjaysWorld {
       deskMonitorMat: null,
       pcPowerLedMat: null,
       pcHddLedMat: null,
-      ryanNoteMesh: null,
       parkedCarGroup: null,
       loreClueMeshes: {},
       endingPropsGroup: null,
@@ -198,6 +195,8 @@ export class ShornjaysWorld {
     const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
     m.position.set(x, y, z);
     parent.add(m);
+    if (parent === this.group && !mat.transparent && sy >= 1.15 && Math.max(sx, sz) >= .8 &&
+        mat !== this.mats.blastDoor) this.occluders.push(m);
     return m;
   }
 
@@ -2394,44 +2393,17 @@ export class ShornjaysWorld {
       car.add(hub);
     }
 
-    // Subtle warm parking-light pool right ahead of the car nose so player spots it in the dark lot!
-    this.nightControls.carMarkerLight = new THREE.PointLight(0xffe0a8, 0.0, 12.0, 1.2);
-    this.nightControls.carMarkerLight.position.set(-2.2, 0.95, 16.9);
-    ext.add(this.nightControls.carMarkerLight);
-
     ext.add(car);
     this.props.parkedCarGroup = car;
     this._addObstacle(1, -3.45, -0.95, 17.3, 21.95);
 
-    // RYAN THOMAS'S PHYSICAL NOTE tucked cleanly on the car's front windshield/hood!
-    const noteGrp = new THREE.Group();
-    noteGrp.position.set(RYAN_OUTSIDE_NOTE.pos[0], RYAN_OUTSIDE_NOTE.pos[1], RYAN_OUTSIDE_NOTE.pos[2]);
-    const noteMat = createPS1Material({
-      color: 0xf4e396,
-      emissive: 0xe6c85c,
-      emissiveIntensity: 0.42,
-      side: THREE.DoubleSide,
-    });
-    const notePaper = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.015, 0.34), noteMat);
-    notePaper.rotation.set(0.28, 0.18, -0.05);
-    noteGrp.add(notePaper);
-    // Dark ink scribbles on paper
-    this._box(0, 0.012, -0.04, 0.18, 0.005, 0.02, this.mats.darkMetal, noteGrp);
-    this._box(0, 0.012,  0.03, 0.15, 0.005, 0.02, this.mats.darkMetal, noteGrp);
-    this._box(0, 0.012,  0.10, 0.19, 0.005, 0.02, this.mats.darkMetal, noteGrp);
-    noteGrp.visible = false;
-    ext.add(noteGrp);
-    this.props.ryanNoteMesh = noteGrp;
-
-    this.nightControls.ryanNoteLight = new THREE.PointLight(0xffdf88, 0.0, 3.6, 1.5);
-    this.nightControls.ryanNoteLight.position.set(RYAN_OUTSIDE_NOTE.pos[0], RYAN_OUTSIDE_NOTE.pos[1] + 0.35, RYAN_OUTSIDE_NOTE.pos[2] - 0.15);
-    ext.add(this.nightControls.ryanNoteLight);
-
+    // The glove compartment is inside the passenger side of the dashboard.
+    // No marker, pickup mesh or extra light is visible through the closed car.
     this.interactables.push({
       id: 'ryan_outside_note',
-      name: "READ RYAN THOMAS'S NOTE [E]",
+      name: 'INSPECT GLOVE COMPARTMENT [E]',
       pos: new THREE.Vector3(RYAN_OUTSIDE_NOTE.pos[0], RYAN_OUTSIDE_NOTE.pos[1], RYAN_OUTSIDE_NOTE.pos[2]),
-      radius: 3.1,
+      radius: 1.75,
       floor: 1,
       ryanNoteOnly: true,
       storyData: RYAN_OUTSIDE_NOTE,
@@ -2488,9 +2460,6 @@ export class ShornjaysWorld {
     this.storyNight = Math.max(1, Math.min(5, Number(currentNight) || 1));
     this.ryanNoteAvailable = Boolean(ryanNoteAvailable);
 
-    if (this.props.ryanNoteMesh) {
-      this.props.ryanNoteMesh.visible = this.ryanNoteAvailable;
-    }
     for (const clue of NIGHTLY_LORE_CLUES) {
       const m = this.props.loreClueMeshes[clue.id];
       if (m) m.visible = (clue.night <= this.storyNight);
@@ -2962,10 +2931,6 @@ export class ShornjaysWorld {
         this.hemiLight.groundColor.setHex(0x10141c);
         this.hemiLight.intensity = 0.34;
         if (this.nightControls.exteriorLotLight) this.nightControls.exteriorLotLight.intensity = 28.0;
-        if (this.nightControls.carMarkerLight) this.nightControls.carMarkerLight.intensity = 9.5;
-        if (this.nightControls.ryanNoteLight) {
-          this.nightControls.ryanNoteLight.intensity = this.ryanNoteAvailable ? (1.8 + Math.sin(time * 3.5) * 0.45) : 0.0;
-        }
       } else {
         this.scene.background.setHex(0x000000);
         this.scene.fog.color.setHex(0x000000);
@@ -2973,8 +2938,6 @@ export class ShornjaysWorld {
         this.scene.fog.far = 9.0;
         this.hemiLight.intensity = 0.0;
         if (this.nightControls.exteriorLotLight) this.nightControls.exteriorLotLight.intensity = 0.0;
-        if (this.nightControls.carMarkerLight) this.nightControls.carMarkerLight.intensity = 0.0;
-        if (this.nightControls.ryanNoteLight) this.nightControls.ryanNoteLight.intensity = 0.0;
       }
     } else {
       this.nightControls.northDoorLight.intensity = this.isDevMode && state.doors.northLight ? 16.0 : 0;
@@ -2982,8 +2945,6 @@ export class ShornjaysWorld {
       this.nightControls.officeWarning.intensity = 0;
       this.nightControls.sparkLight.intensity = 0;
       if (this.nightControls.exteriorLotLight) this.nightControls.exteriorLotLight.intensity = this.isDayMode ? 16.0 : 12.0;
-      if (this.nightControls.carMarkerLight) this.nightControls.carMarkerLight.intensity = this.isDayMode ? 4.5 : 3.0;
-      if (this.nightControls.ryanNoteLight) this.nightControls.ryanNoteLight.intensity = this.ryanNoteAvailable ? 1.5 : 0.0;
     }
 
     // 4. Mechanical Animations (Fans & Cooler Compressor)

@@ -15,6 +15,8 @@
  *     zero horror/audio, noclip Freecam, AI event feed & 3D debug tools.
  */
 
+import { OFFICE, beginOffice, tickOffice, tickBlackout, persistOffice, clearOffice } from './office.js';
+import { addEvidence, restoreEvidence, showEvidence, updateGuidance, advanceIntro, greeting } from './guidance.js';
 import * as THREE from 'three';
 import {
   GAME_CONFIG,
@@ -70,6 +72,8 @@ const CONTROL_CATEGORIES = [
     items: [
       { action: 'Interact (Doors, Talk, Inspect, PC, Vault)', keys: 'E' },
       { action: 'Close Active Window / Step Away', keys: 'ESC' },
+      { action: 'Read collected evidence', keys: 'TAB → Evidence Log' },
+      { action: 'Next greeting / skip replay', keys: 'Space / X' },
     ],
   },
   {
@@ -131,7 +135,11 @@ class ShornjaysGame {
   constructor() {
     this.bus = new NetworkBus();
     this.audio = new HorrorAudio();
-
+    this.audio.listenerGame = this;
+    this.evidence = [];
+    this.noticeUntil = 0;
+    this.nextGuide = 0;
+    window.addEventListener('pagehide', () => persistOffice(this));
     this.phase = 'menu';      // 'menu' | 'opening_drive' | 'playing' | 'hat_transition' | 'ending' | 'ending_screen' | 'jumpscare' | 'gameover'
     this.mode = 'day';        // 'day' (Evening Shift ~7 PM w/ Christmas) | 'night'
     this.currentNight = 1;
@@ -306,7 +314,7 @@ class ShornjaysGame {
   }
 
   _saveProgress(override = {}) {
-    if (this.devTestActive) return; // Never overwrite real player progression from Dev Test Lab!
+    if (this.devTestActive || this.preview) return;
     const mailState = this.winXS ? this.winXS.getEmailStateForSave() : { unlockedEmails: [], readEmails: [] };
     const payload = {
       version: 2,
@@ -320,6 +328,7 @@ class ShornjaysGame {
       lastEnding: this.lastEnding || null,
       lastShift: this.mode === 'night' ? 'night' : 'day',
       discoveredClues: Array.from(this.discoveredClues),
+      evidence: this.evidence,
       unlockedEmails: mailState.unlockedEmails,
       readEmails: mailState.readEmails,
       flags: { ...this.saveFlags },
@@ -462,6 +471,8 @@ class ShornjaysGame {
     this.audio.playSwitchClick(0.95);
     this._setMenuNotice('');
     this.currentNight = 1;
+    clearOffice();
+    this.evidence = [];
     this.discoveredClues.clear();
     this.completedNights.clear();
     this.ryanThomasNoteFound = false;
@@ -488,6 +499,7 @@ class ShornjaysGame {
     this._setMenuNotice('');
     this.currentNight = Math.max(1, Math.min(5, save.currentNight || 1));
     this.discoveredClues = new Set(Array.isArray(save.discoveredClues) ? save.discoveredClues : []);
+    restoreEvidence(this, save);
     this.completedNights = new Set(Array.isArray(save.completedNights) ? save.completedNights : []);
     this.ryanThomasNoteFound = Boolean(save.ryanThomasNoteFound);
     this.enragedLastNight = Number(save.enragedLastNight) || 0;
@@ -643,6 +655,7 @@ class ShornjaysGame {
         }
       },
       onEmailRead: (emailId) => {
+        addEvidence(this, emailId);
         if (this.mp?.active) {
           this.mp.sendPcRequest('email_read', { emailId });
         } else {
@@ -673,6 +686,7 @@ class ShornjaysGame {
   }
 
   _openSecurityComputer(autoOpenApp = null, source = 'monitor') {
+    if (this.phase !== 'playing' || (!this.mp.active && this.mode === 'night' && this.office?.power === 0)) return;
     if (this.insideVent && !this.freecamActive) {
       this.showToast('RETURN TO SECURITY OFFICE TO USE COMPUTER');
       return;
@@ -823,7 +837,6 @@ class ShornjaysGame {
       },
       onDoorApproach: (d) => {
         if (d.enemyId === 'shorn') this.audio.playShornCue(d.side === 'east' ? 0.65 : -0.5);
-        else this.audio.playFootstep(d.side === 'east' ? 0.65 : -0.5, 0.8);
       },
       onStrobe: () => {
         this.strobeCooldown = GAME_CONFIG.STROBE_COOLDOWN;
@@ -1012,6 +1025,9 @@ class ShornjaysGame {
     this.enragedLastNight = Number(prog.enragedLastNight) || 0;
     this.completedNights = new Set(Array.isArray(prog.completedNights) ? prog.completedNights : []);
     this.discoveredClues = new Set(Array.isArray(prog.discoveredClues) ? prog.discoveredClues : []);
+    const collected = new Set([...this.discoveredClues, ...(prog.readEmails || [])]);
+    this.evidence = this.evidence.filter(e => collected.has(e.id));
+    for (const id of collected) addEvidence(this, id);
     this.endingsUnlocked = new Set(Array.isArray(prog.endingsUnlocked) ? prog.endingsUnlocked : []);
     this.winXS?.loadEmailStateFromSave({
       unlockedEmails: prog.unlockedEmails || [],
@@ -1100,6 +1116,7 @@ class ShornjaysGame {
     this.endings.reset(this.world, this.audio);
     this.tabMenuOpen = false;
     this.dialogueOpen = false;
+    this.dialogueQueue = [];
     this.mapOpen = false;
     this.winXS?.close(true);
     this.cameraSys.close();
@@ -1570,6 +1587,8 @@ class ShornjaysGame {
 
   _setTabView(view) {
     this.tabMenuSubView = view;
+    $('tabEvidenceView').classList.toggle('hidden', view !== 'evidence');
+    if (view === 'evidence') showEvidence(this);
     $('tabMainView').classList.toggle('hidden', view !== 'main');
     $('tabControlsView').classList.toggle('hidden', view !== 'controls');
     $('tabConfirmView').classList.toggle('hidden', view !== 'confirm');
@@ -1581,7 +1600,7 @@ class ShornjaysGame {
       confirm: 'RETURN TO MAIN MENU',
       close: 'CLOSE GAME',
     };
-    $('tabMenuTitle').textContent = titles[view] || 'SYSTEM MENU';
+    $('tabMenuTitle').textContent = view === 'evidence' ? 'EVIDENCE LOG' : titles[view] || 'SYSTEM MENU';
     if (view === 'controls') this._renderTabControls();
   }
 
@@ -1617,6 +1636,7 @@ class ShornjaysGame {
   // =========================================================================
   _bindActions() {
     this.bus.on('TOGGLE_DOOR', ({ side }) => {
+      if (this.phase !== 'playing' || (this.mode === 'night' && this.office?.power === 0)) return;
       if (side === 'north') {
         this.doors.northClosed = !this.doors.northClosed;
         this.audio.playDoorSlam(this.doors.northClosed, -0.3);
@@ -1630,6 +1650,7 @@ class ShornjaysGame {
     });
 
     this.bus.on('TOGGLE_DOOR_LIGHT', ({ side }) => {
+      if (this.phase !== 'playing' || (this.mode === 'night' && this.office?.power === 0)) return;
       this.audio.playSwitchClick(1.15);
       if (side === 'north') {
         this.doors.northLight = !this.doors.northLight;
@@ -1638,9 +1659,11 @@ class ShornjaysGame {
         this.doors.eastLight = !this.doors.eastLight;
         if (this.doors.eastLight) this.doors.northLight = false;
       }
+      if (this.doors[side + 'Light'] && !this.mp.active) this.charMgr.repelAtEntrance(side);
     });
 
     this.bus.on('TOGGLE_COOLER', () => {
+      if (this.phase !== 'playing' || (this.mode === 'night' && this.office?.power === 0)) return;
       this.audio.playSwitchClick(0.92);
       if (!this.devTestActive && this.maintenance.systems.COOLER_COIL.broken && !this.coolerOn) {
         this.coolerOn = true;
@@ -1657,12 +1680,14 @@ class ShornjaysGame {
     });
 
     this.bus.on('TOGGLE_OFFICE_LIGHT', () => {
+      if (this.phase !== 'playing' || (this.mode === 'night' && this.office?.power === 0)) return;
       this.audio.playSwitchClick(1.0);
       this.officeLightOn = !this.officeLightOn;
       this.showToast(this.officeLightOn ? 'OFFICE LIGHTS ON' : 'OFFICE LIGHTS OFF');
     });
 
     this.bus.on('TOGGLE_VENT_HATCH', () => {
+      if (this.phase !== 'playing' || (this.mode === 'night' && this.office?.power === 0)) return;
       if (this.insideVent && !this.freecamActive) {
         this.showToast('RETURN TO SECURITY OFFICE BEFORE SEALING VENT');
         return;
@@ -1834,6 +1859,7 @@ class ShornjaysGame {
 
     // Game Over / Victory buttons
     $('restartBtn').onclick = () => {
+      if (this.devTestActive) return this.startDevNightShift();
       if (this.mp.active) {
         if (this.mp.isHost()) this.mp.sendStartNightShift();
       } else {
@@ -1841,6 +1867,7 @@ class ShornjaysGame {
       }
     };
     $('tryDayBtn').onclick = () => {
+      if (this.devTestActive || this.preview) return this._returnToMenu();
       if (this.mp.active) {
         if (this.mp.isHost()) this.mp.sendStartEveningShift();
       } else {
@@ -1852,6 +1879,8 @@ class ShornjaysGame {
 
     // TAB System Menu buttons
     $('tabResumeBtn').onclick = () => this._closeTabMenu();
+    $('tabEvidenceBtn').onclick = () => this._setTabView('evidence');
+    $('evidenceBack').onclick = () => this._setTabView('main');
     $('tabControlsBtn').onclick = () => this._setTabView('controls');
     $('tabControlsBackBtn').onclick = () => this._setTabView('main');
     $('tabReturnMenuBtn').onclick = () => this._setTabView('confirm');
@@ -1908,6 +1937,8 @@ class ShornjaysGame {
     };
 
     // Developer Debugging Tools Panel Buttons
+    $('devNightFive').onclick = () => this._previewFive(false);
+    $('devFinale').onclick = () => this._previewFive(true);
     $('devClosePanelBtn').onclick = () => this._toggleDevDebugPanel(false);
     $('devFreezeBtn').onclick = () => this._toggleDevFreeze();
     $('devResetAiBtn').onclick = () => {
@@ -2016,6 +2047,8 @@ class ShornjaysGame {
     });
 
     document.addEventListener('keydown', (e) => {
+      if (this.phase === 'blackout') return;
+      if (e.repeat && e.code === 'KeyE') return;
       this.keys[e.code] = true;
 
       // === MAIN MENU KEYBOARD NAVIGATION ===
@@ -2095,6 +2128,12 @@ class ShornjaysGame {
       }
 
       if (this.phase !== 'playing') return;
+      if (this.officeIntro.active && !this.dialogueOpen && !this._isAnyModalOpen() &&
+          (e.code === 'Space' || e.code === 'KeyX')) {
+        e.preventDefault();
+        if (!e.repeat) advanceIntro(this, e.code === 'KeyX');
+        return;
+      }
 
       // === MULTIPLAYER SPECTATOR CONTROLS (Eliminated players watch surviving teammates / CCTV!) ===
       if (this.mp.active && this.spectating) {
@@ -2155,7 +2194,7 @@ class ShornjaysGame {
       // Active Dialogue Box
       if (this.dialogueOpen) {
         if (e.code === 'KeyE' || e.code === 'Escape' || e.code === 'Space') {
-          this._closeDialogue();
+          if (!e.repeat) this._closeDialogue();
         }
         return;
       }
@@ -2536,6 +2575,7 @@ class ShornjaysGame {
     this.hatTransition = { active: true, elapsed: 0, duration: 2.35 };
     this.officeIntro.active = false;
     this.dialogueOpen = false;
+    this.dialogueQueue = [];
     this.mapOpen = false;
     this.winXS?.close(true);
     this.cameraSys.close();
@@ -2551,7 +2591,9 @@ class ShornjaysGame {
   // =========================================================================
   // START EVENING SHIFT (7 PM) / NORMAL NIGHT SHIFT / DEVELOPER NIGHT SHIFT
   // =========================================================================
-  startDayShift({ fromOpening = false } = {}) {
+  startDayShift({ fromOpening = false, previewDay = false } = {}) {
+    persistOffice(this);
+    if (this.preview && !previewDay) return this._returnToMenu();
     this.audio.init();
     this._resetDevStateStrictly();
     this.audio.updateMenuAmbience(false);
@@ -2571,6 +2613,7 @@ class ShornjaysGame {
     this.officeLightOn = true;
     this.keys = {};
     this.dialogueOpen = false;
+    this.dialogueQueue = [];
     this.mapOpen = false;
     this.jumpscare.active = false;
     this.jumpscareLight.intensity = 0;
@@ -2666,6 +2709,8 @@ class ShornjaysGame {
 
     this.phase = 'playing';
     this.mode = 'night';
+    beginOffice(this);
+    if (this.preview) this.audio.setDevSilent(true);
     this.tabMenuOpen = false;
     this.endingChoiceOpen = false;
     this.endings.reset(this.world, this.audio);
@@ -2686,11 +2731,11 @@ class ShornjaysGame {
     };
     this.keys = {};
     this.dialogueOpen = false;
+    this.dialogueQueue = [];
     this.mapOpen = false;
     this.strobeCooldown = 0;
     this.strobeFlash = 0;
     this.shakeTimer = 0;
-    this.anomalyTimer = 32 + Math.random() * 24;
     this.jumpscare.active = false;
     this.jumpscareLight.intensity = 0;
 
@@ -2733,7 +2778,7 @@ class ShornjaysGame {
     $('hud').classList.remove('hidden');
 
     $('topLeftBox').classList.remove('day-theme');
-    $('hudShiftLabel').textContent = `NIGHT ${this.currentNight}`;
+    $('hudShiftLabel').textContent = (this.preview ? 'DEV · ' : '') + 'NIGHT ' + this.currentNight;
     const nightClk = this._formatNightClock(this.nightSeconds);
     $('hudClock').textContent = nightClk;
     this.winXS?.updateClock(nightClk);
@@ -2745,6 +2790,8 @@ class ShornjaysGame {
   }
 
   startDevNightShift() {
+    persistOffice(this);
+    this._leavePreview();
     if (!this.devUnlocked) {
       this.showToast('UNLOCK THE SECURITY ROOM VAULT (2568) FIRST');
       return;
@@ -2764,6 +2811,7 @@ class ShornjaysGame {
     this.mode = 'night';
     this.tabMenuOpen = false;
     this.devTestActive = true;
+    beginOffice(this);
     this.freecamActive = false;
     this.freecamSpeed = 6.5;
     this.nightSeconds = 0;
@@ -2774,6 +2822,7 @@ class ShornjaysGame {
     this.doors = { northClosed: false, eastClosed: false, ventClosed: false, northLight: false, eastLight: false, bathClosed: true, frontLocked: false };
     this.keys = {};
     this.dialogueOpen = false;
+    this.dialogueQueue = [];
     this.mapOpen = false;
     this.strobeCooldown = 0;
     this.strobeFlash = 0;
@@ -2825,11 +2874,58 @@ class ShornjaysGame {
     this.showToast('DEVELOPER TESTING MODE — PLAYER INVISIBLE · HORROR DISABLED');
   }
 
+  _previewFive(finale, night = 5, shift = 'night') {
+    if (!this.devUnlocked || !this.devTestActive || this.mp.active || this.phase !== 'playing') return;
+    this.preview = {
+      currentNight: this.currentNight, ryanThomasNoteFound: this.ryanThomasNoteFound,
+      completedNights: this.completedNights, endingsUnlocked: this.endingsUnlocked,
+      discoveredClues: this.discoveredClues, evidence: this.evidence, saveFlags: this.saveFlags,
+      enragedLastNight: this.enragedLastNight, lastEnding: this.lastEnding,
+      openingCompleted: this.openingCompleted, mail: this.winXS.getEmailStateForSave(),
+    };
+    this.completedNights = new Set(this.completedNights);
+    this.endingsUnlocked = new Set(this.endingsUnlocked);
+    this.discoveredClues = new Set(this.discoveredClues);
+    this.evidence = [...this.evidence];
+    this.saveFlags = { ...this.saveFlags };
+    this.currentNight = Math.max(1, Math.min(5, Math.floor(night) || 1));
+    this.ryanThomasNoteFound = $('devSimulateNote').checked;
+    if (shift === 'day') return this.startDayShift({ fromOpening: false, previewDay: true });
+    this.startNightShift();
+    if (finale) {
+      this.nightSeconds = OFFICE.nightSeconds;
+      this.openNight5EndingChoice();
+    }
+  }
+
+  _leavePreview() {
+    if (!this.preview) return;
+    const { mail, ...previous } = this.preview;
+    Object.assign(this, previous);
+    this.winXS.loadEmailStateFromSave(mail);
+    this.preview = null;
+  }
+
+  _clearOverlays() {
+    this.vaultOpen = this.mapOpen = this.tabMenuOpen = this.dialogueOpen = false;
+    this.devDebugPanelOpen = this.freecamActive = this.mpModalOpen = false;
+    this.nearestTarget = null;
+    this.dialogueQueue = [];
+    this._dragLook = false;
+    this.keys = {};
+    for (const id of ['vaultModal','mapModal','tabMenuModal','dialogueBox','devDebugPanel',
+      'repairPanel','mpModal','introSubtitleBar','prompt']) $(id).classList.add('hidden');
+    document.activeElement?.blur();
+  }
+
   _returnToMenu() {
+    persistOffice(this);
+    this._leavePreview();
     if (this.mp?.active) {
       this.mp.leaveLobby();
     }
     this.phase = 'menu';
+    this.noticeUntil = 0;
     this.tabMenuOpen = false;
     this.mpModalOpen = false;
     this.spectating = false;
@@ -2884,6 +2980,8 @@ class ShornjaysGame {
   // =========================================================================
   openNight5EndingChoice() {
     this.phase = 'ending';
+    this._clearOverlays();
+    $('taskTracker').hidden = true;
     this.endingChoiceOpen = true;
     this.tabMenuOpen = false;
     this.winXS?.close(true);
@@ -2912,6 +3010,8 @@ class ShornjaysGame {
 
   _startNight5Ending(endingId) {
     if (endingId === 'the_bridge' && !this.ryanThomasNoteFound) return;
+    this._clearOverlays();
+    $('taskTracker').hidden = true;
     this.openingSeq?.setMultiplayerSeat(0, [0]);
     this.audio.init();
     this.audio.stopAllMusic();
@@ -2934,7 +3034,7 @@ class ShornjaysGame {
     // Start player inside the Security Office facing the open hallway
     this.playerFloorY = 0.0;
     this.playerFloor = 1;
-    this.playerPos.set(-11.4, GAME_CONFIG.EYE_HEIGHT, 1.4);
+    this.playerPos.set(-11.8, GAME_CONFIG.EYE_HEIGHT, .35);
     this.yaw = -Math.PI / 2;
     this.pitch = -0.02;
     this._setSceneFade(0.0);
@@ -2996,9 +3096,8 @@ class ShornjaysGame {
 
   // Clean verification helpers (no effect on normal player controls)
   jumpToNight(nightNum, shift = 'night') {
-    this.currentNight = Math.max(1, Math.min(5, Math.floor(nightNum) || 1));
-    if (shift === 'day') this.startDayShift({ fromOpening: false });
-    else this.startNightShift();
+    if (!this.devTestActive || !this.devUnlocked || this.mp.active) return;
+    this._previewFive(false, nightNum, shift);
   }
 
   getNightDirectorState() {
@@ -3252,6 +3351,11 @@ class ShornjaysGame {
   // INTERACTIONS (Day Shift Dialogue + Lore | Security PC | Vault | Doors | Repairs)
   // =========================================================================
   _openDialogue(speaker, text) {
+    if (this.dialogueOpen) {
+      (this.dialogueQueue ??= []).push({ speaker, text });
+      return;
+    }
+    $('introSubtitleBar').classList.add('hidden');
     this.dialogueOpen = true;
     this.audio.playDialogueBlip();
     $('dialogueSpeaker').textContent = speaker;
@@ -3261,6 +3365,8 @@ class ShornjaysGame {
 
   _closeDialogue() {
     this.dialogueOpen = false;
+    const next = this.dialogueQueue?.shift();
+    if (next) return this._openDialogue(next.speaker, next.text);
     $('dialogueBox').classList.add('hidden');
   }
 
@@ -3280,7 +3386,8 @@ class ShornjaysGame {
         continue; // During Night 5 finale focus cleanly on ending items & exits!
       }
       if (it.ryanNoteOnly) {
-        if (!this.world.ryanNoteAvailable) continue;
+        if (!this.world.ryanNoteAvailable || this.playerPos.x < -.7 ||
+            Math.abs(this.playerPos.z - it.pos.z) > .85 || this.devTestActive) continue;
       }
       if (it.loreClue) {
         if (it.loreClue.night > this.currentNight) continue;
@@ -3298,6 +3405,7 @@ class ShornjaysGame {
       if (d > it.radius) continue;
       const dir = it.pos.clone().sub(this.playerPos).normalize();
       const align = fwd.dot(dir);
+      if (it.ryanNoteOnly && align < .89) continue;
       if (align < 0.56) continue;
 
       let score = d - align * 0.85;
@@ -3478,15 +3586,16 @@ class ShornjaysGame {
 
     // RYAN THOMAS'S PHYSICAL OUTSIDE NOTE (Strictly sets `ryanThomasNoteFound = true` ONLY when actually inspected!)
     if (it.id === 'ryan_outside_note' && it.storyData) {
+      if (this.devTestActive || this._findNearestTarget()?.item !== it) return;
       const d = it.storyData;
       const firstFind = !this.ryanThomasNoteFound;
       this.ryanThomasNoteFound = true;
       this.discoveredClues.add(d.id);
       this.winXS?.syncStoryEmails(this.currentNight, true);
       this._openDialogue(`${d.title} (${d.location})`, d.text);
-      this._saveProgress({ ryanThomasNoteFound: true });
       if (firstFind) {
-        this.showToast("RYAN THOMAS'S NOTE FOUND — CHECK WINDOWS XS MAIL ARCHIVES!");
+        addEvidence(this, d.id);
+        this._saveProgress();
       }
       return;
     }
@@ -3498,8 +3607,8 @@ class ShornjaysGame {
       this.discoveredClues.add(c.id);
       this._openDialogue(`${c.title} (${c.location})`, c.text);
       if (isNew) {
+        addEvidence(this, c.id);
         this._saveProgress();
-        this.showToast(`NIGHT ${c.night} STORY CLUE DISCOVERED`);
       }
       return;
     }
@@ -3510,8 +3619,8 @@ class ShornjaysGame {
       this.discoveredClues.add(d.id);
       this._openDialogue(`${d.title} (${d.location})`, d.text);
       if (isNew) {
+        addEvidence(this, d.id);
         this._saveProgress();
-        this.showToast(`CLUE LOGGED (${this.discoveredClues.size}/${DAY_INSPECTABLES.length})`);
       }
       return;
     }
@@ -3748,7 +3857,7 @@ class ShornjaysGame {
     this.nightSeconds += dt;
 
     if (this.devTestActive) {
-      if (this.nightSeconds >= GAME_CONFIG.NIGHT_DURATION_SECONDS) this.nightSeconds = 0;
+      if (this.nightSeconds >= OFFICE.nightSeconds) this.nightSeconds = 0;
       this.temperature = GAME_CONFIG.TEMP_START;
       return;
     }
@@ -3788,7 +3897,8 @@ class ShornjaysGame {
       return;
     }
 
-    if (this.nightSeconds >= GAME_CONFIG.NIGHT_DURATION_SECONDS) {
+    if (this.nightSeconds >= OFFICE.nightSeconds) {
+      if (!this.preview) clearOffice();
       this.audio.playSixAMChime();
       const completedNight = this.currentNight;
       this.completedNights.add(completedNight);
@@ -3817,9 +3927,7 @@ class ShornjaysGame {
       const introNote = completedNight === 1
         ? 'Night 1 was an introductory shift—no hostile attacks occurred. Tomorrow night, the real threats begin.'
         : `Night ${completedNight} complete. Check the Evening Shift before Night ${this.currentNight}—the team is changing.`;
-      const tipNote = completedNight === 1 && !this.ryanThomasNoteFound
-        ? 'Tip: Check your Windows XS Mail archive—former guard Ryan Thomas left a message about the parking lot.'
-        : `Your progression has been saved for Night ${this.currentNight}.`;
+      const tipNote = `Your progression has been saved for Night ${this.currentNight}.`;
 
       this._endGame(
         true,
@@ -3834,7 +3942,8 @@ class ShornjaysGame {
   // SIMPLIFIED HOUR-ONLY CLOCK DISPLAY (7 PM, 8 PM, 12 AM, 1 AM .. 6 AM)
   // =========================================================================
   _formatNightClock(sec) {
-    const hr = Math.min(6, Math.floor((sec / GAME_CONFIG.NIGHT_DURATION_SECONDS) * 6));
+    const duration = this.mp?.active ? GAME_CONFIG.NIGHT_DURATION_SECONDS : OFFICE.nightSeconds;
+    const hr = Math.min(6, Math.floor(sec * 6 / duration));
     return `${hr === 0 ? 12 : hr} AM`;
   }
 
@@ -3847,6 +3956,7 @@ class ShornjaysGame {
   }
 
   _updateHUD(dt) {
+    updateGuidance(this);
     if (this.devTestActive && this.freecamActive) {
       $('hudLocation').textContent = `FREECAM (${this.playerFloor}F · X:${this.playerPos.x.toFixed(1)} Y:${this.playerPos.y.toFixed(1)} Z:${this.playerPos.z.toFixed(1)})`;
     } else {
@@ -3857,7 +3967,7 @@ class ShornjaysGame {
       const clk = this._formatDayClock(this.dayMinutes);
       $('hudClock').textContent = clk;
       this.winXS?.updateClock(clk);
-      $('hudClues').textContent = `${this.discoveredClues.size} / ${DAY_INSPECTABLES.length}`;
+      $('hudClues').textContent = this.evidence.length;
     } else if (this.devTestActive) {
       const clk = this._formatNightClock(this.nightSeconds);
       $('hudClock').textContent = clk;
@@ -3910,7 +4020,10 @@ class ShornjaysGame {
   }
 
   _triggerJumpscare(agent, reason) {
-    if (this.devTestActive) return;
+    if (this.devTestActive || this.preview) {
+      this._endGame(false, 'DEV · SIMULATED CAPTURE', agent.name + ' · ' + reason, 'No campaign data changed.');
+      return;
+    }
     if (this.phase === 'jumpscare' || this.phase === 'gameover') return;
     this.phase = 'jumpscare';
     this.tabMenuOpen = false;
@@ -3979,6 +4092,7 @@ class ShornjaysGame {
   }
 
   _endGame(win, title, summary, tip) {
+    if (!this.preview && !this.devTestActive && !this.mp.active) clearOffice();
     this.phase = 'gameover';
     this.tabMenuOpen = false;
     this.winXS?.close(true);
@@ -4002,6 +4116,7 @@ class ShornjaysGame {
     $('endSummary').textContent = summary;
     $('endTip').textContent = `SURVIVAL NOTE: ${tip}`;
     $('restartBtn').textContent = win ? `START NIGHT ${this.currentNight}` : `RETRY NIGHT ${this.currentNight}`;
+    $('tryDayBtn').classList.toggle('hidden', !!this.preview || this.devTestActive);
     $('tryDayBtn').textContent = win ? `EVENING SHIFT (NIGHT ${this.currentNight})` : 'EVENING SHIFT';
     $('gameover').classList.remove('hidden');
   }
@@ -4040,6 +4155,12 @@ class ShornjaysGame {
     this.elapsed += dt;
     this.audio.updateMusic(dt);
     const shared = this._getSharedState();
+    $('officePower').hidden = this.phase !== 'playing' || this.mode !== 'night' || this.mp.active || this.tabMenuOpen;
+    $('fieldNotice').hidden = this.phase !== 'playing' || this.elapsed >= this.noticeUntil || this.tabMenuOpen;
+    if (this.phase === 'blackout') {
+      tickBlackout(this, dt);
+      return;
+    }
 
     // === FNAF-INSPIRED MINIMALIST SHORN MAIN MENU ===
     if (this.phase === 'menu') {
@@ -4252,30 +4373,7 @@ class ShornjaysGame {
       if (this.mode === 'day') {
         if (this.sceneFadeAlpha > 0) this._setSceneFade(this.sceneFadeAlpha - dt * 0.9);
         this.audio.updateAmbience(dt, { dayMode: true, insideVent: this.insideVent });
-        let introSpeaking = false;
-        if (this.officeIntro.active) {
-          this.officeIntro.elapsed += dt;
-          const et = this.officeIntro.elapsed;
-          const lineIdx = OFFICE_INTRO_LINES.findIndex(l => et >= l.start && et < l.end);
-          const subBar = $('introSubtitleBar');
-          if (lineIdx >= 0) {
-            introSpeaking = true;
-            const l = OFFICE_INTRO_LINES[lineIdx];
-            if (lineIdx !== this.officeIntro.lastIdx) {
-              this.officeIntro.lastIdx = lineIdx;
-              this.audio.playDialogueBlip();
-              $('introSubSpeaker').textContent = `${l.speaker}:`;
-              $('introSubText').textContent = l.text;
-            }
-            subBar.classList.remove('hidden');
-          } else {
-            subBar.classList.add('hidden');
-          }
-          if (et >= (OPENING_DURATION_TOTAL - OPENING_DURATION_DRIVE)) {
-            this.officeIntro.active = false;
-            subBar.classList.add('hidden');
-          }
-        }
+        const introSpeaking = greeting(this, dt);
         this.audio.setMusicDuck(this.dialogueOpen || introSpeaking);
       } else {
         const hTension = Math.max(0, (this.temperature - GAME_CONFIG.TEMP_WARN) / (GAME_CONFIG.TEMP_LETHAL - GAME_CONFIG.TEMP_WARN));
@@ -4334,7 +4432,14 @@ class ShornjaysGame {
       this.fpDocRig.position.y = -0.34 + Math.sin(this.bobPhase) * 0.012;
     }
 
-    const cctvActive = this.winXS.isCameraAppActive() && this.cameraSys.isOpen;
+    const cameraOpen = this.winXS.isCameraAppActive() && this.cameraSys.isOpen;
+    const cctvActive = cameraOpen && $('xsWinCameras').classList.contains('focused');
+    const feed = this.cameraSys.update(dt, this.elapsed, this.mode === 'night' && this.maintenance.systems.WIRING.broken);
+    if (this.mode === 'night') {
+      tickOffice(this, dt, cctvActive, feed);
+      if (this.phase !== 'playing') return;
+    }
+    const observing = cctvActive && !feed.signalLost;
 
     if (this.mode === 'day') {
       if (this.sceneFadeAlpha > 0) this._setSceneFade(this.sceneFadeAlpha - dt * 0.9);
@@ -4348,38 +4453,13 @@ class ShornjaysGame {
       this.world.update(dt, this.elapsed, shared);
       this.audio.updateAmbience(dt, { dayMode: true, insideVent: this.insideVent });
 
-      // 1:15–1:30 Office Arrival: Non-blocking Deepwoken team greeting!
-      let introSpeaking = false;
-      if (this.officeIntro.active) {
-        this.officeIntro.elapsed += dt;
-        const et = this.officeIntro.elapsed;
-        const lineIdx = OFFICE_INTRO_LINES.findIndex(l => et >= l.start && et < l.end);
-        const subBar = $('introSubtitleBar');
-        if (lineIdx >= 0) {
-          introSpeaking = true;
-          const l = OFFICE_INTRO_LINES[lineIdx];
-          if (lineIdx !== this.officeIntro.lastIdx) {
-            this.officeIntro.lastIdx = lineIdx;
-            this.audio.playDialogueBlip();
-            $('introSubSpeaker').textContent = `${l.speaker}:`;
-            $('introSubText').textContent = l.text;
-          }
-          subBar.classList.remove('hidden');
-        } else {
-          subBar.classList.add('hidden');
-        }
-        if (et >= (OPENING_DURATION_TOTAL - OPENING_DURATION_DRIVE)) {
-          this.officeIntro.active = false;
-          subBar.classList.add('hidden');
-        }
-      }
+      const introSpeaking = greeting(this, dt);
       this.audio.setMusicDuck(this.dialogueOpen || introSpeaking);
     } else if (this.devTestActive) {
-      const hours = (this.nightSeconds / GAME_CONFIG.NIGHT_DURATION_SECONDS) * 6.0;
+      const hours = this.nightSeconds * 6 / OFFICE.nightSeconds;
       const diff = getNightDifficulty(Math.max(2.2, hours));
       this._updateNightTempAndClock(dt);
 
-      const activeFeed = this.cameraSys.getActive();
       this.charMgr.update(dt, this.elapsed, {
         hours,
         difficulty: diff,
@@ -4389,13 +4469,13 @@ class ShornjaysGame {
         playerPos: this.playerPos,
         playerYaw: this.yaw,
         activeCamId: this.cameraSys.getActiveId(),
-        activeCamera: cctvActive ? activeFeed?.cam : null,
-        camerasOpen: cctvActive,
+        activeCamera: observing ? feed.camera : null,
+        camerasOpen: observing,
       });
       this.world.update(dt, this.elapsed, shared);
       this.audio.updateAmbience(dt, { dayMode: true, insideVent: false });
     } else {
-      const hours = (this.nightSeconds / GAME_CONFIG.NIGHT_DURATION_SECONDS) * 6.0;
+      const hours = this.nightSeconds * 6 / OFFICE.nightSeconds;
       const diff = this.charMgr.getEffectiveDifficulty(hours);
 
       // Night 1 Safe Exterior Exploration Window (12 AM – 3 AM):
@@ -4416,16 +4496,6 @@ class ShornjaysGame {
       this._updateNightTempAndClock(dt);
       if (this.phase !== 'playing') return;
 
-      this.anomalyTimer -= dt;
-      if (this.anomalyTimer <= 0) {
-        this.anomalyTimer = Math.max(24, 52 - diff.hourIndex * 4.0) * (0.75 + Math.random() * 0.6);
-        if (!this.charMgr.isAnyOfficeCrisisActive()) {
-          const picks = ['creak', 'clang', 'whisper'];
-          this.audio.playAnomaly(picks[Math.floor(Math.random() * picks.length)], (Math.random() * 2 - 1) * 0.9);
-        }
-      }
-
-      const activeFeed = this.cameraSys.getActive();
       this.charMgr.update(dt, this.elapsed, {
         hours,
         nightSeconds: this.nightSeconds,
@@ -4436,8 +4506,8 @@ class ShornjaysGame {
         playerPos: this.playerPos,
         playerYaw: this.yaw,
         activeCamId: this.cameraSys.getActiveId(),
-        activeCamera: cctvActive ? activeFeed?.cam : null,
-        camerasOpen: cctvActive,
+        activeCamera: observing ? feed.camera : null,
+        camerasOpen: observing,
       });
       this.world.update(dt, this.elapsed, shared);
 
@@ -4466,11 +4536,16 @@ class ShornjaysGame {
       ? 0
       : Math.max(0, (this.temperature - GAME_CONFIG.TEMP_WARN) / (GAME_CONFIG.TEMP_LETHAL - GAME_CONFIG.TEMP_WARN));
 
-    if (cctvActive) {
-      // Live 3D Low-Light IR CCTV rendered via PS1PostPipeline and blitted directly into Windows XS!
-      const feed = this.cameraSys.update(dt, this.elapsed, !calmRender && this.maintenance.systems.WIRING.broken);
-      $('cctvSignalLost')?.classList.toggle('hidden', calmRender || !feed.signalLost);
+    if (cameraOpen) {
+      $('cctvSignalLost').classList.toggle('hidden', observing);
       this._drawFloorPlan($('cctvMapCanvas'), this.cameraSys.activeFloor, this.devTestActive);
+      if (!observing) {
+        const viewport = $('xsCctvCanvas');
+        viewport.getContext('2d').clearRect(0, 0, viewport.width, viewport.height);
+        this.world.setCCTVRenderMode(false);
+        this.pipeline.render(this.scene, this.playerCam, { time: this.elapsed, dayMode: calmRender });
+        return;
+      }
 
       this.world.setCCTVRenderMode(true, feed.camera.position);
       this.pipeline.render(this.scene, feed.camera, {
@@ -4487,7 +4562,6 @@ class ShornjaysGame {
       this.winXS.blitCCTVFrame($('gameCanvas'));
     } else {
       this.world.setCCTVRenderMode(false);
-      this.cameraSys.update(dt, this.elapsed, !calmRender && this.maintenance.systems.WIRING.broken);
       this.pipeline.render(this.scene, this.playerCam, {
         time: this.elapsed,
         cctv: false,

@@ -1,10 +1,11 @@
 /**
- * 5 Nights at Shornjays — Classic FNAF-Paced 6-Character AI, Player Observation Freeze,
+ * 5 Nights at Shornjays — CCTV observation, patrols and scheduled threats,
  * Davud Kitchen Routine & Enraged Davud (3s Budgee + Vent Exception), Vincent Liew Easter Egg,
  * Developer Testing Placeholders & 4 Ambient Day Shift Workers.
  */
 
 import * as THREE from 'three';
+import { OFFICE } from './office.js';
 import { NAV_NODES, CAMERA_DEFS, CHARACTER_CAST, AMBIENT_WORKERS, EVENING_ACTIVITY_PROFILES, GAME_CONFIG } from './config.js';
 import {
   NightDirector,
@@ -363,18 +364,12 @@ class EnragedBudgee {
       this.activeModel.wingR.rotation.z = -0.25 - flap;
     }
 
-    // Stereo-panned rushing wings & screeching audio (silent in Dev Mode!)
+    // Keep wing noise attached to Budgee and separated into distinct passes.
     if (!this.isDev) {
       this.rushSoundTimer -= dt;
       if (this.rushSoundTimer <= 0) {
-        this.rushSoundTimer = 0.44;
-        const dx = this.mesh.position.x - ctx.playerPos.x;
-        const dz = this.mesh.position.z - ctx.playerPos.z;
-        const rightX = Math.cos(ctx.playerYaw);
-        const rightZ = -Math.sin(ctx.playerYaw);
-        const flatD = Math.hypot(dx, dz);
-        const pan = this.phase === 'vent_rush' ? -0.88 : (flatD > 0.1 ? (dx * rightX + dz * rightZ) / flatD : 0);
-        this.audio.playBudgeeRush(Math.max(-1, Math.min(1, pan)), this.phase === 'vent_rush');
+        this.rushSoundTimer = .62;
+        this.audio.playBudgeeRush(this.mesh.position, this.phase === 'vent_rush');
       }
     }
 
@@ -532,7 +527,6 @@ class CharacterAgent {
 
     this.dialogueIndex = 0;
     this.lastAnnouncedRoom = '';
-    this.observedFrozen = false;
     this.nightNumber = 1;
     this.spotTarget = null;
     this.resetForMode('night', true, 1);
@@ -569,8 +563,6 @@ class CharacterAgent {
     this.chirpTimer = 14 + Math.random() * 14;
     this.preferredSide = (this.id === 'sanjay' || this.id === 'davud') ? 'north' : 'east';
     this.lastAnnouncedRoom = '';
-    this.observedFrozen = false;
-    this.wasObservedLastFrame = false;
     this.cctvObserved = false;
     this.wasCctvObserved = false;
     this.cctvPoseBlend = 0.0;
@@ -835,8 +827,8 @@ class CharacterAgent {
 
   getDevSummary() {
     const cur = NAV_NODES[this.currentNode];
+    const obsTag = this.cctvPoseBlend > .35 ? ' [CCTV POSE]' : '';
     const tgt = this.path.length > 0 ? NAV_NODES[this.path[this.path.length - 1]] : cur;
-    const obsTag = this.cctvPoseBlend > 0.35 ? ' [CCTV POSE]' : (this.observedFrozen ? ' [OBSERVED]' : '');
     return {
       id: this.id,
       name: this.name,
@@ -850,8 +842,12 @@ class CharacterAgent {
 
   update(dt, time, ctx) {
     if (!this.mesh.visible && !this.isDev) return;
+    const { x, y, z } = this.mesh.position;
+    const before = this.walkPhase;
     if (this.mode === 'day') this._updateDayShift(dt, time, ctx);
     else this._updateNightShift(dt, time, ctx);
+    const p = this.mesh.position;
+    this.audio.movement(this, Math.hypot(p.x-x, p.y-y, p.z-z), before);
   }
 
   // =========================================================================
@@ -888,7 +884,7 @@ class CharacterAgent {
       if (this.chirpTimer <= 0) {
         this.chirpTimer = 14 + Math.random() * 14;
         const sp = this._spatialToPlayer(playerPos, playerYaw);
-        if (sp.dist < 14) this.audio.playBudgeeChirp(sp.pan, false);
+        this.audio.playBudgeeChirp(this.mesh.position);
       }
     }
 
@@ -993,20 +989,7 @@ class CharacterAgent {
     const { hours, difficulty, state, playerPos, playerYaw } = ctx;
     const nightSeconds = ctx.nightSeconds ?? (hours * 60);
 
-    // -----------------------------------------------------------------------
-    // 0. PLAYER OBSERVATION RULE: Enemies MUST NOT MOVE while player looks directly at them!
-    // -----------------------------------------------------------------------
-    const exemptFromFreeze = (this.state === 'cut_finger' || this.state === 'enraged_wait' || this.state === 'stunned');
-    this.observedFrozen = !exemptFromFreeze && this.manager.isAgentObservedByPlayer(this, ctx);
-    if (this.observedFrozen) {
-      if (this.isDev && !this.wasObservedLastFrame) {
-        this.callbacks.onDevEvent?.(`${this.name} frozen (directly observed by player)`, 'move');
-      }
-      this.wasObservedLastFrame = true;
-      // Hold completely still in place without advancing movement or attack timers!
-      return;
-    }
-    this.wasObservedLastFrame = false;
+    const exemptFromFreeze = ['cut_finger', 'enraged_wait', 'stunned'].includes(this.state);
 
     // Smoothly step Shorn's bidirectional Form A (Quadruped Lamb) <-> Form B (Upright Mamu) blend!
     if (this.id === 'shorn' && !(this.cctvObserved && this.cctvPoseBlend >= 0.85)) {
@@ -1036,8 +1019,6 @@ class CharacterAgent {
     }
 
     if (this.cctvPoseBlend > 0.001) {
-      // Smoothly decelerate into complete stillness when spotted on active CCTV
-      const decelFactor = this.cctvPoseBlend >= 0.85 ? 0.0 : Math.pow(1.0 - this.cctvPoseBlend, 2.0);
       if (this.cctvObserved && this.cctvPoseBlend < 0.94 && !this.isCurrentlyInVent()) {
         // Deliberately angle body toward the surveillance camera lens as it settles into pose
         const camYaw = Math.atan2(
@@ -1047,19 +1028,10 @@ class CharacterAgent {
         this.mesh.rotation.y += angleDiff(camYaw, this.mesh.rotation.y) * Math.min(1, dt * 4.8);
       }
 
-      if (decelFactor > 0.02 && this.targetNode && this.targetNode !== this.currentNode) {
-        // Gradual braking step along existing patrol path (zero teleporting, zero route loss!)
-        this._moveNightStep(dt * decelFactor, time, ctx);
-      } else {
-        // Render calm base frame before blending into exact stationary pose (zero jitter!)
-        const baseMode = this.isCurrentlyInVent() ? 'crawl' : 'idle';
-        animateCharacterModel(this.model, baseMode, this.cctvPoseBlend >= 0.9 ? 0 : time, this.walkPhase, !this.isDev, this._animExtra());
-      }
-
-      blendIntoCCTVPose(this.model, this.id, this.cctvPoseBlend, this.isCurrentlyInVent());
-
-      // While actively observed or still heavily posed (>0.25), pause patrol/attack timers without losing state!
-      if (this.cctvObserved || this.cctvPoseBlend > 0.25) {
+      if (this.cctvObserved) {
+        animateCharacterModel(this.model, this.isCurrentlyInVent() ? 'crawl' : 'idle',
+          this.cctvPoseBlend >= .9 ? 0 : time, this.walkPhase, !this.isDev, this._animExtra());
+        blendIntoCCTVPose(this.model, this.id, this.cctvPoseBlend, this.isCurrentlyInVent());
         return;
       }
     }
@@ -1190,7 +1162,7 @@ class CharacterAgent {
         if (this.chirpTimer <= 0) {
           this.chirpTimer = 14 + Math.random() * 12;
           const sp = this._spatialToPlayer(playerPos, playerYaw);
-          if (sp.dist < 18) this.audio.playBudgeeChirp(sp.pan, true);
+          this.audio.playBudgeeChirp(this.mesh.position, true);
         }
       }
     }
@@ -1201,7 +1173,7 @@ class CharacterAgent {
       if (this.chirpTimer <= 0) {
         this.chirpTimer = 22 + Math.random() * 16;
         const sp = this._spatialToPlayer(playerPos, playerYaw);
-        if (sp.dist < 14) this.audio.playShornCue(sp.pan);
+        this.audio.playShornCue(0, this.mesh.position);
       }
     }
 
@@ -1493,19 +1465,6 @@ class CharacterAgent {
         this.walkPhase += dt * speed * 4.0;
       }
       animateCharacterModel(this.model, this.isCurrentlyInVent() ? 'crawl' : 'walk', time, this.walkPhase, !this.isDev, this._animExtra());
-
-      // Subtle, restrained distant footsteps (100% silent in Dev Mode!)
-      if (!this.isDev) {
-        this.stepAccum += step;
-        if (this.stepAccum >= (this.isCurrentlyInVent() ? 0.95 : 1.35)) {
-          this.stepAccum = 0;
-          const sp = this._spatialToPlayer(playerPos, playerYaw);
-          if (this.isCurrentlyInVent()) this.audio.playVentCrawl(sp.pan, sp.dist, false);
-          else if (this.aiType !== 'silent_flanker' && sp.dist < 17) {
-            this.audio.playFootstep(sp.pan, sp.dist, this.id === 'bailey' || this.id === 'shorn');
-          }
-        }
-      }
     }
   }
 
@@ -1551,11 +1510,8 @@ class CharacterAgent {
           `${this.name} testing ${node.attackSide.toUpperCase()} door (${blocked ? 'SEALED' : 'OPEN'})`,
           'door'
         );
-      } else {
-        const sp = this._spatialToPlayer(ctx.playerPos, ctx.playerYaw);
-        if (node.attackSide === 'vent') this.audio.playVentCrawl(sp.pan, 2.8, false);
-        else if (this.id === 'shorn') this.audio.playShornCue(sp.pan);
-        else if (this.aiType !== 'silent_flanker') this.audio.playFootstep(sp.pan, 2.8, true);
+      } else if (this.id === 'shorn') {
+        this.audio.playShornCue(0, this.mesh.position);
       }
       return;
     }
@@ -1594,7 +1550,7 @@ class CharacterAgent {
       if (!this.hasBanged) {
         this.hasBanged = true;
         const sp = this._spatialToPlayer(playerPos, playerYaw);
-        this.audio.playDoorBang(sp.pan, side === 'vent');
+        this.audio.playDoorBang(sp.pan, side === 'vent', this.mesh.position);
         this.callbacks.onDoorBang?.(side, this.name);
       }
       this.blockTimer += dt;
@@ -1894,6 +1850,7 @@ export class CharacterManager {
 
     this.director.startNight(this.nightNumber, {
       isDev: this.devMode,
+      duration: OFFICE.nightSeconds,
       enragedLastNight: Number(enragedLastNight) || 0,
     });
 
@@ -2021,8 +1978,8 @@ export class CharacterManager {
     const maxCap = this.director.getMaxActiveOutside(hours);
 
     const candidates = this.agents.filter((a) => {
+      if (a.cctvObserved) return false;
       if (!a.mesh.visible) return false;
-      if (a.observedFrozen || a.cctvObserved) return false;
       if (a.state === 'at_door' || a.state === 'approaching_office' || a.state === 'jumpscare' ||
           a.state === 'stunned' || a.state === 'cut_finger' || a.state === 'enraged_wait') {
         return false;
@@ -2071,48 +2028,58 @@ export class CharacterManager {
     return true;
   }
 
-  /**
-   * PLAYER OBSERVATION FREEZE RULE:
-   * Returns true if the player's direct first-person camera is looking right at `agent`
-   * within clear, unoccluded line-of-sight (no walls or closed doors in between).
-   */
-  isAgentObservedByPlayer(agent, ctx) {
-    if (!ctx || ctx.camerasOpen || !ctx.playerCam || !ctx.world) return false;
-    if (!agent.mesh.visible) return false;
+  repelAtEntrance(side) {
+    // Only a fresh light activation during the door warning can force a retreat.
+    const a = this.agents.find(a => a.state === 'at_door' && a.bangingSide === side &&
+      ['bailey', 'sanjay'].includes(a.id));
+    if (!a || this.enragedBudgee.active || !['north','east'].includes(side)) return;
+    a._beginReturnToBedroom();
+  }
 
-    const cam = ctx.playerCam;
-    const camPos = cam.position;
-    this._losTarget.set(
-      agent.mesh.position.x,
-      agent.mesh.position.y + (agent.isCurrentlyInVent() ? 0.65 : 1.25),
-      agent.mesh.position.z
-    );
-    this._losDir.subVectors(this._losTarget, camPos);
-    const dist = this._losDir.length();
-    if (dist < 0.25 || dist > 16.5) return false;
-
-    // During genuine pitch-black Night Shift, an unlit enemy down a dark corridor isn't actually visible!
-    if (!this.devMode && this.mode === 'night' && dist > 2.8) {
-      const st = ctx.state || {};
-      const litByNorth = Boolean(st.doors?.northLight && agent.mesh.position.x < -7.5 && agent.mesh.position.z < -2.2);
-      const litByEast  = Boolean(st.doors?.eastLight  && agent.mesh.position.x > -7.8 && agent.mesh.position.x < -3.0 && agent.mesh.position.z > -2.0 && agent.mesh.position.z < 4.0);
-      const litByFlash = Boolean(st.insideVent || st.playerOutside);
-      if (!litByNorth && !litByEast && !litByFlash) return false;
+  advanceOnLoss(ctx, last) {
+    if (this.frozen || this.enragedBudgee.active) return last;
+    const options = [];
+    for (const a of this.agents) {
+      if (a.state !== 'patrolling' || !this.isAgentVisibleOnCCTV(a, ctx).visible) continue;
+      // A resting patrol may have a queued destination but no active segment yet.
+      const queued = !a.path.length;
+      const path = queued ? findGraphPath(a.currentNode, a.patrolQueue[0],
+        a.isVentNight ? 'both' : 'none', false).slice(1) : a.path;
+      const n = NAV_NODES[path[0]];
+      if (!n || n.dayOnly || n.attackSide || path[0].startsWith('OFFICE') ||
+          !NAV_NODES[a.currentNode]?.neighbors.includes(path[0])) continue;
+      if (this._clearStep(a, n, ctx)) options.push({ a, path, queued });
     }
+    const pool = options.length > 1 ? options.filter(o => o.a.id !== last) : options;
+    if (!pool.length) return last;
+    const { a, path, queued } = pool[Math.floor(Math.random() * pool.length)];
+    if (queued) a.patrolQueue.shift();
+    a.path = path;
+    this.director.releaseRoomSpot(a.id);
+    a.currentNode = a.path.shift();
+    a.mesh.position.copy(NAV_NODES[a.currentNode]);
+    a.targetNode = a.path[0] || a.currentNode;
+    a.cctvObserved = false;
+    a.cctvPoseBlend = 0;
+    a.spotTarget = null;
+    if (!a.path.length) a._onReachNightGoal({ ...ctx, difficulty: this.getEffectiveDifficulty(ctx.hours) });
+    return a.id;
+  }
 
-    this._losDir.divideScalar(dist);
-
-    // Check first-person FOV alignment (~54° half-angle)
-    this._camFwd.set(0, 0, -1).applyQuaternion(cam.quaternion);
-    if (this._camFwd.dot(this._losDir) < 0.58) return false;
-
-    // Raycast against opaque room walls & closed doors so enemies behind walls NEVER freeze!
-    const occluders = ctx.world.getActiveOccluders(ctx.state?.doors);
-    this.losRaycaster.set(camPos, this._losDir);
-    this.losRaycaster.near = 0.05;
-    this.losRaycaster.far = dist - 0.35;
-    const hits = this.losRaycaster.intersectObjects(occluders, true);
-    return hits.length === 0;
+  _clearStep(a, n, ctx) {
+      // Validate the remaining segment against the actual walk zones and solids.
+      const p = a.mesh.position;
+      const count = Math.max(1, Math.ceil(p.distanceTo(n) / .14));
+      let prev = { x: p.x, floorY: p.y, z: p.z };
+      for (let i = 1; i <= count; i++) {
+        const x = p.x + (n.x-p.x)*i/count, z = p.z + (n.z-p.z)*i/count;
+        prev = ctx.world.resolvePlayerPosition(prev.x, prev.floorY, prev.z, x, z, ctx.state.doors);
+        if (Math.hypot(prev.x-x, prev.z-z) > .001) return false;
+      }
+      if (Math.abs(prev.floorY-n.y) > .45) return false;
+      return !this.agents.some(b => b !== a && b.mesh.visible &&
+        (b.mesh.position.distanceTo(n) < .95 || (b.spotTarget && Math.hypot(
+          b.spotTarget.x-n.x, b.spotTarget.y-n.y, b.spotTarget.z-n.z) < .95)));
   }
 
   /**
@@ -2230,7 +2197,12 @@ export class CharacterManager {
     }
 
     for (const a of this.agents) a.update(dt, time, ctx);
-    for (const w of this.ambientWorkers) w.update(dt, time, ctx);
+    for (const w of this.ambientWorkers) {
+      const { x, z } = w.mesh.position;
+      const before = w.walkPhase;
+      w.update(dt, time, ctx);
+      this.audio.movement(w, Math.hypot(w.mesh.position.x-x, w.mesh.position.z-z), before);
+    }
     this.vincent.update(dt, time, ctx);
     this.enragedBudgee.update(dt, time, ctx);
   }
@@ -2276,6 +2248,7 @@ export class CharacterManager {
           a.mesh.rotation.y += angleDiff(sn.rotY || 0, a.mesh.rotation.y) * smoothK;
         }
 
+        const before = a.walkPhase;
         const stepD = Math.hypot(a.mesh.position.x - prevX, a.mesh.position.z - prevZ);
         if (a.id === 'shorn') {
           const targetForm = sn.formBlend ?? 0;
@@ -2289,7 +2262,7 @@ export class CharacterManager {
         } else if (sn.anim === 'walk' || sn.anim === 'crawl') {
           a.walkPhase += Math.max(dt * 3.8, stepD * 4.0);
         }
-
+        this.audio.movement(a, stepD, before);
         if (a.id === 'davud' && a.realModel?.budgee?.group) {
           a.realModel.budgee.group.visible = !Boolean(netBudgee?.active);
         }

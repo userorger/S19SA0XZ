@@ -2343,3 +2343,30 @@ button.story-btn:hover { background: #6b2629; }
   color: #95ada2;
   letter-spacing: 0.7px;
 }
+
+#taskTracker, #fieldNotice, #officePower, #blackout {
+  position: fixed;
+  pointer-events: none;
+  font: 13px/1.5 monospace;
+  color: #c1ddca;
+  background: rgba(5,12,13,.91);
+  padding: 6px 10px;
+}
+#taskTracker { top: 81px; left: 14px; white-space: pre-line; border-left: 2px solid #719684; max-width: min(365px, 60vw); }
+#taskTracker::first-line { color: #f4dfaa; letter-spacing: 1px; }
+#hudHandoverTask { display: none; }
+#officePower { z-index: 6; right: 14px; top: 78px; white-space: pre; }
+#officePower.desktop { z-index: 34; right: 8px; top: 2px; padding: 2px 7px; }
+#officePower[data-level="low"] { color: #ffcf6a; }
+#officePower[data-level="critical"] { color: #ff8179; }
+#blackout { inset: 0; z-index: 300; background: #000; color: #997b70; text-align: center; padding-top: 48vh; letter-spacing: 4px; animation: fadePower 4.4s forwards; }
+@keyframes fadePower { 65%,100% { color: #000; } }
+#fieldNotice { z-index: 35; max-width: 76vw; left: 50%; transform: translateX(-50%); bottom: 49px; text-align: center; }
+#evidenceList { margin: 14px 0; max-height: 43vh; overflow-y: auto; text-align: left; }
+#evidenceList summary { cursor: pointer; padding: 10px 0; color: #ebd79c; border-bottom: 1px solid #35443c; }
+#evidenceList p, #dialogueText { white-space: pre-line; line-height: 1.55; }
+#tabEvidenceView { line-height: 1.55; font-size: 14px; }
+#xsCctvCanvas { background: #070b0b; }
+#cctvSignalLost { background: repeating-linear-gradient(#101818 0 2px,#1d2523 2px 4px); }
+#devDebugPanel { max-height: 78vh; overflow-y: auto; }
+#devDebugPanel label { display: block; font-size: 12px; }

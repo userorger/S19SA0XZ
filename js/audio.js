@@ -6,6 +6,7 @@
  * Fully silenced during Developer Testing Mode (devSilent === true).
  */
 
+import * as THREE from 'three';
 import { CUSTOM_SFX } from './sfx_assets.js';
 import { SOUNDTRACK_ASSETS } from './music_assets.js';
 
@@ -20,6 +21,8 @@ function base64DataUrlToArrayBuffer(dataUrl) {
 
 export class HorrorAudio {
   constructor() {
+    this.acousticRay = new THREE.Raycaster();
+    this.up = new THREE.Vector3(0, 1, 0);
     this.ctx = null;
     this.master = null;
     this.noiseBuffer = null;
@@ -108,7 +111,70 @@ export class HorrorAudio {
    * Plays one of the 7 uploaded custom MP3 clips with stereo panning, volume, pitch & optional slicing.
    * Returns true if the custom clip played, false if not decoded yet (allowing synth fallback).
    */
-  _playClip(key, { volume = 0.7, rate = 1.0, pan = 0, offset = 0, duration = null } = {}) {
+  // Relative coordinates keep game audio tied to the guard even while viewing CCTV.
+  spatial(source, range = 9) {
+    const { playerPos, yaw, world, doors } = this.listenerGame;
+    const delta = source.clone().sub(playerPos);
+    delta.y += .25;
+    const d = delta.length();
+    if (d >= range || d < .01) return null;
+    let gain = (1 - d / range) ** 2;
+    if (Math.abs(delta.y) > 2.8) gain *= .15;
+    const ray = this.acousticRay;
+    ray.set(playerPos, delta.clone().normalize());
+    ray.near = .05;
+    ray.far = d - .1;
+    const surfaces = ray.intersectObjects(world.getActiveOccluders(doors), true);
+    if (surfaces.length) gain *= .24 ** Math.min(2, surfaces.length);
+    if (gain < .008) return null;
+    return { gain, position: delta.applyAxisAngle(this.up, -yaw) };
+  }
+
+  movement(agent, distance, oldPhase) {
+    if (!this.initialized || this.devSilent || !agent.mesh.visible ||
+        distance < .0001 || distance > .45 || agent.aiType === 'silent_flanker') return;
+    // Opposite feet plant half a gait cycle apart.
+    const beat = phase => Math.floor((phase + Math.PI / 2) / Math.PI);
+    if (beat(oldPhase) === beat(agent.walkPhase)) return;
+    const at = this.spatial(agent.mesh.position);
+    if (!at || this.ctx.currentTime < this.nextStep) return;
+    this.nextStep = this.ctx.currentTime + .09;
+    const heavy = agent.id === 'bailey' || agent.id === 'shorn';
+    const crawl = agent.isCurrentlyInVent?.();
+    this._contact(at, heavy, crawl);
+  }
+
+  // Short filtered impacts keep door and bird samples out of the walking loop.
+  _contact(at, heavy, crawl, pan = 0) {
+    const ctx = this.ctx, now = ctx.currentTime;
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = crawl ? 730 : heavy ? 125 : 210;
+    filter.Q.value = .8;
+    const gain = ctx.createGain();
+    const end = now + (crawl ? .24 : .16);
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime((heavy ? .74 : .46) * (at?.gain ?? 1), now + .009);
+    gain.gain.exponentialRampToValueAtTime(.0001, end);
+    noise.connect(filter).connect(gain).connect(at ? this._point(at) : this._makePanner(pan));
+    noise.start(now);
+    noise.stop(end);
+  }
+
+  _point(at) {
+    const out = this.ctx.createPanner();
+    out.panningModel = 'HRTF';
+    out.rolloffFactor = 0;
+    out.positionX.value = at.position.x;
+    out.positionY.value = at.position.y;
+    out.positionZ.value = at.position.z;
+    out.connect(this.master);
+    return out;
+  }
+
+  _playClip(key, { volume = 0.7, rate = 1.0, pan = 0, offset = 0, duration = null, at } = {}) {
     if (!this.initialized || !this.ctx) return false;
     const buf = this.clips[key];
     if (!buf) return false;
@@ -118,9 +184,17 @@ export class HorrorAudio {
     src.playbackRate.value = Math.max(0.35, Math.min(2.6, rate));
 
     const gain = this.ctx.createGain();
-    gain.gain.value = Math.max(0, Math.min(1.5, volume));
-
-    const out = this._makePanner(pan);
+    if (at === null || this.devSilent) return false;
+    const now = this.ctx.currentTime;
+    const level = Math.min(.75, volume) * (at?.gain ?? 1);
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(level, now + .012);
+    if (duration) {
+      const end = now + duration / src.playbackRate.value;
+      gain.gain.setValueAtTime(level, Math.max(now + .012, end - .035));
+      gain.gain.linearRampToValueAtTime(0, end);
+    }
+    const out = at ? this._point(at) : this._makePanner(pan);
     src.connect(gain).connect(out);
 
     const startOff = Math.max(0, Math.min(buf.duration - 0.02, offset));
@@ -631,7 +705,7 @@ export class HorrorAudio {
 
   playCamSwitch(staticAmount = 0.25) {
     if (!this.initialized) return;
-    this._playClip('sfx3', { volume: 0.48, rate: 1.18, duration: 0.35 });
+    this._playClip('sfx3', { volume: .18, rate: 1.18, duration: .23 });
     if (this.devSilent) return;
     const ctx = this.ctx, t = ctx.currentTime;
     const src = ctx.createBufferSource();
@@ -640,7 +714,7 @@ export class HorrorAudio {
     filt.type = 'bandpass';
     filt.frequency.value = 2100;
     const ng = ctx.createGain();
-    ng.gain.setValueAtTime(0.10 * (0.5 + staticAmount), t);
+    ng.gain.setValueAtTime(.04 * (.5 + staticAmount), t);
     ng.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
     src.connect(filt).connect(ng).connect(this.master);
     src.start(t); src.stop(t + 0.15);
@@ -653,30 +727,29 @@ export class HorrorAudio {
 
   playVincentYell() {
     if (!this.initialized || this.devSilent) return;
-    if (this._playClip('sfx4', { volume: 0.72, rate: 1.35 })) return;
+    this._playClip('sfx4', { volume: .36, rate: 1.35 });
   }
 
-  playBudgeeChirp(pan = 0, scary = false) {
+  playBudgeeChirp(source, scary = false) {
     if (!this.initialized || this.devSilent) return;
-    if (this._playClip('sfx6', { volume: scary ? 0.55 : 0.28, rate: scary ? 1.85 : 1.55, pan, duration: 0.55 })) return;
+    this._playClip('sfx6', { at: this.spatial(source), volume: scary ? .38 : .22, rate: scary ? 1.85 : 1.55, duration: .42 });
   }
 
-  playBudgeeRush(pan = 0, inVent = false) {
+  playBudgeeRush(source, inVent = false) {
     if (!this.initialized || this.devSilent) return;
-    this._playClip('sfx6', { volume: inVent ? 0.85 : 0.68, rate: inVent ? 1.45 : 1.75, pan, duration: 0.9 });
+    this._playClip('sfx6', { at: this.spatial(source, 16), volume: inVent ? .58 : .46, rate: inVent ? 1.45 : 1.75, duration: .52 });
   }
 
-  playShornCue(pan = 0) {
-    if (!this.initialized || this.devSilent) return;
-    if (this._playClip('sfx2', { volume: 0.55, rate: 0.65, pan })) return;
+  playShornCue(pan = 0, source = null) {
+    if (!this.initialized || this.devSilent || this.ctx.currentTime < this.nextCue) return;
+    if (this._playClip('sfx2', { at: source ? this.spatial(source, 11) : undefined,
+      volume: .32, rate: .65, pan, duration: .85 })) this.nextCue = this.ctx.currentTime + 4;
   }
 
   playDavudScream() {
     if (!this.initialized || this.devSilent) return;
-    // Dramatic loud dual-layer custom screech + boom!
-    const played = this._playClip('sfx2', { volume: 1.25, rate: 1.28 });
-    this._playClip('sfx0', { volume: 0.85, rate: 1.15, duration: 2.2 });
-    if (played) return;
+    this._playClip('sfx2', { volume: .56, rate: 1.28 });
+    this.nextCue = this.ctx.currentTime + 4;
   }
 
   playDoorSlam(closing = true, pan = 0) {
@@ -690,10 +763,10 @@ export class HorrorAudio {
     })) return;
   }
 
-  playDoorBang(pan = 0, metalVent = false) {
+  playDoorBang(pan = 0, metalVent = false, source = null) {
     if (!this.initialized || this.devSilent) return;
     if (this._playClip('sfx1', {
-      volume: 0.95,
+      at: source ? this.spatial(source, 15) : undefined, volume: .58,
       rate: metalVent ? 1.30 : 0.92,
       pan,
     })) return;
@@ -712,7 +785,8 @@ export class HorrorAudio {
 
   playVentCrawl(pan = 0, distance = 6, isPlayer = false) {
     if (!this.initialized || this.devSilent) return;
-    const vol = isPlayer ? 0.26 : Math.max(0.06, Math.min(0.65, (1.0 - distance / 18) * 0.65));
+    if (isPlayer) return this._contact(null, false, true);
+    const vol = Math.max(0.06, Math.min(0.65, (1.0 - distance / 18) * 0.65));
     if (vol <= 0.06) return;
     if (this._playClip('sfx6', {
       volume: vol,
@@ -762,9 +836,7 @@ export class HorrorAudio {
   playJumpscare(pitchHz = 180) {
     if (!this.initialized || this.devSilent) return;
     const rate = Math.max(0.75, Math.min(1.45, pitchHz / 165));
-    const played = this._playClip('sfx2', { volume: 1.35, rate });
-    this._playClip('sfx1', { volume: 0.95, rate: 0.95 });
-    if (played) return;
+    this._playClip('sfx2', { volume: .68, rate });
   }
 
   playSixAMChime() {

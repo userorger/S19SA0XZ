@@ -261,7 +261,7 @@ export const NIGHTLY_LORE_CLUES = [
     location: '1F Conference Room Table',
     pos: [12.2, 0.82, 1.35],
     floor: 1,
-    text: "Half-burned memo folded beneath an empty mug: 'Shorn was never a coworker. He is wearing our friends' hands to ship the most miserable Deepwoken update yet and drink the suffering of every player. Burning this office won't stop him—it will only let him leave. Check Ryan's email.'",
+    text: "Half-burned memo folded beneath an empty mug: 'Shorn was never a coworker. He is wearing our friends’ hands to ship the most miserable Deepwoken update yet and drink the suffering of every player. Burning this office won’t stop him. It will only let him leave.'",
   },
 ];
 
@@ -271,12 +271,12 @@ export const NIGHTLY_LORE_CLUES = [
  */
 export const RYAN_OUTSIDE_NOTE = {
   id: 'ryan_outside_note',
-  title: "RYAN THOMAS'S NOTE (PARKED CAR)",
-  location: 'Exterior Parking Lot',
-  pos: [-2.2, 1.12, 17.55],
+  title: 'Folded note · R. Thomas',
+  location: 'Passenger glove compartment',
+  pos: [-1.62, 1.02, 19.03],
   floor: 1,
   text: [
-    "Folded yellow note tucked tightly beneath your wiper blade:",
+    "A folded slip behind the glove compartment manual.",
     "",
     "'If you're reading this on your first night, listen carefully. Shornjays is NOT a normal studio, and sealing the security shutters won't stop what's actually inside.",
     "",
@@ -293,29 +293,29 @@ export const RYAN_EMAIL_DEFS = [
   {
     id: 'ryan_01',
     unlockNight: 1,
-    sender: 'Ryan Thomas <r.thomas@shornjays.local>',
-    senderShort: 'Ryan Thomas',
-    subject: '[ARCHIVED] Check the parking lot during early Night 1',
+    sender: 'Fleet records <r.thomas@shornjays.local>',
+    senderShort: 'Fleet records',
+    subject: 'Re: Spare paperwork',
     date: 'Dec 18 · 1 AM',
-    preview: 'Leaving this in the archive before my contract ends. Something is wrong with the dev team...',
+    preview: 'A correction to the overnight inventory.',
     body: [
       'To whoever replaces me on the overnight desk,',
       '',
       'I am leaving this in the local XS Mail archive because management deletes everything on the main server.',
       '',
-      'Watch the cameras closely on Night 1. The first three hours are quiet—they leave the front doors unlatched until 3 AM. Step outside and check near your car in the parking lot. I left written instructions where the upstairs cameras cannot see.',
+      'Front locks cycle at three on the first shift. The spare paperwork is still with the registration, behind the manual. The passenger latch sticks.',
       '',
       'And pay attention to the Deepwoken commits coming out of this building. Those guys are not acting like themselves.',
       '',
-      '— Ryan Thomas (Former Night Security)',
+      '— R.T.',
     ].join('\n'),
   },
   {
     id: 'ryan_02',
     unlockNight: 3,
-    sender: 'Ryan Thomas <r.thomas@shornjays.local>',
-    senderShort: 'Ryan Thomas',
-    subject: '[ARCHIVED] The Deepwoken updates are deliberate',
+    sender: 'QA archive <r.thomas@shornjays.local>',
+    senderShort: 'QA archive',
+    subject: 'Build regression report',
     date: 'Dec 19 · 3 AM',
     preview: 'I finally worked out why every patch they push makes players furious. They are not in control...',
     body: [
@@ -327,29 +327,25 @@ export const RYAN_EMAIL_DEFS = [
       '',
       'The more players suffer, the stronger Shorn gets. Check the archive again before Night 5.',
       '',
-      '— Ryan Thomas',
+      '— R.T.',
     ].join('\n'),
   },
   {
     id: 'ryan_03',
     unlockNight: 4,
-    sender: 'Ryan Thomas <r.thomas@shornjays.local>',
-    senderShort: 'Ryan Thomas',
-    subject: '[ARCHIVED] READ BEFORE NIGHT 5 — SHORN & THE BRIDGE',
+    sender: 'Night records <r.thomas@shornjays.local>',
+    senderShort: 'Night records',
+    subject: 'Re: Missing staff records',
     date: 'Dec 20 · 5 AM',
-    preview: 'Shorn feeds on player anguish. Burning the office will not kill him—only the timber bridge can...',
+    preview: 'Another name has disappeared from the rota.',
     body: [
-      'FINAL WARNING — DO NOT DELETE',
-      '-----------------------------',
       'Now you know what Shorn is. He is not an employee and he is not trapped inside Shornjays. He is a parasitic creature wearing a lamb disguise downstairs and towering over the halls upstairs, forcing our friends to ship unbearable Deepwoken updates so he can feed on the players\' misery.',
       '',
       'Notice how nobody remembers Vincent anymore? That is what happens when Shorn finishes erasing someone from the building.',
       '',
-      'When you survive Night 5 at 6 AM, you will feel tempted to burn the facility to stop the final update. DO NOT FALL FOR IT. Burning Shornjays only lets Shorn walk straight out of the ashes.',
+      'There is one copy they could not erase. I left it with the manual.',
       '',
-      'If you found my physical note by your car on Night 1, follow the route back down the forest road to the Old Timber Bridge and burn it there before he crosses. Break his tether, and the possession over our friends breaks with it.',
-      '',
-      '— Ryan Thomas',
+      '— R.T.',
     ].join('\n'),
   },
 ];
@@ -413,7 +409,7 @@ export const NIGHTLY_DIALOGUES = {
     1: [
       "Yo, glad you made it through the forest road! Merry Kyrsmas—we're wrapping up this Deepwoken update before midnight.",
       "Feel free to check out my suite upstairs—Bedroom 1, first door on the left.",
-      "Just... if you find an old memo about Ryan Thomas, our previous guard? Probably just ignore it.",
+      "The overnight records have the same initials on every page. R.T. Nobody remembers signing them.",
     ],
     2: [
       "Hey, you survived Night 1! Quiet shift, right? Tonight might get a little noisier around 2 AM.",
@@ -551,7 +547,8 @@ export class NightDirector {
     this.occupiedSpots = new Map();
   }
 
-  startNight(nightNumber, { isDev = false, enragedLastNight = 0 } = {}) {
+  startNight(nightNumber, { isDev = false, enragedLastNight = 0, duration = 360 } = {}) {
+    this.clockScale = duration / 360;
     this.night = Math.max(1, Math.min(5, Math.floor(nightNumber) || 1));
     this.isDev = Boolean(isDev);
     this.rules = NIGHT_RULES[this.night] || NIGHT_RULES[1];
@@ -578,7 +575,7 @@ export class NightDirector {
     this.occupiedSpots.clear();
 
     // Schedule initial deliberate dispatch window for Nights 2–5
-    this.nextDispatchSec = this._computeInitialDispatchSec();
+    this.nextDispatchSec = this._computeInitialDispatchSec() * this.clockScale;
   }
 
   _computeInitialDispatchSec() {
@@ -763,7 +760,7 @@ export class NightDirector {
     const r = this.rules;
     const minSp = this._getMinSpacingSec(hours);
     if (this.night === 2) {
-      this.nextDispatchSec = Math.max(232, nightSeconds + 92 + Math.random() * 18); // Optional 2nd attack cleanly 4-5 AM
+      this.nextDispatchSec = Math.max(232 * this.clockScale, nightSeconds + 92 + Math.random() * 18);
     } else if (this.night === 5 && hours >= 2.90) {
       this.nextDispatchSec = nightSeconds + Math.max(8, minSp - 12) + Math.random() * 5;
     } else if (this.night === 4 && hours >= 2.85) {
@@ -870,9 +867,8 @@ export class NightDirector {
       const holder = this.occupiedSpots.get(key);
       if (!holder || holder === agentId) freeIndices.push(i);
     }
-    const chosenIdx = freeIndices.length > 0
-      ? freeIndices[Math.floor(Math.random() * freeIndices.length)]
-      : 0;
+    if (!freeIndices.length) return null;
+    const chosenIdx = freeIndices[Math.floor(Math.random() * freeIndices.length)];
     const key = `${nodeId}:${chosenIdx}`;
     this.occupiedSpots.set(key, agentId);
     return { ...list[chosenIdx], spotKey: key };
