@@ -1937,6 +1937,7 @@ class ShornjaysGame {
     };
 
     // Developer Debugging Tools Panel Buttons
+    $('devPreviewTools').onclick = () => this._toggleDevDebugPanel();
     $('devNightFive').onclick = () => this._previewFive(false);
     $('devFinale').onclick = () => this._previewFive(true);
     $('devClosePanelBtn').onclick = () => this._toggleDevDebugPanel(false);
@@ -2225,6 +2226,8 @@ class ShornjaysGame {
         return;
       }
 
+      if (this.preview && e.code === 'KeyB') { this._toggleDevDebugPanel(); return; }
+
       // === DEVELOPER TESTING MODE SHORTCUTS (Strictly disabled outside Dev Test Mode!) ===
       if (this.devTestActive) {
         if (e.code === 'KeyV') { this._toggleFreecam(); return; }
@@ -2423,7 +2426,7 @@ class ShornjaysGame {
   }
 
   _toggleDevDebugPanel(forceState = null) {
-    if (!this.devTestActive) return;
+    if (!this.devTestActive && !this.preview) return;
     this.devDebugPanelOpen = forceState !== null ? Boolean(forceState) : !this.devDebugPanelOpen;
     $('devDebugPanel').classList.toggle('hidden', !this.devDebugPanelOpen);
     if (this.devDebugPanelOpen) {
@@ -2500,6 +2503,7 @@ class ShornjaysGame {
     $('devStatsBox')?.classList.add('hidden');
     $('devEventFeed')?.classList.add('hidden');
     $('devDebugPanel')?.classList.add('hidden');
+    $('devPreviewTools')?.classList.add('hidden');
     $('vaultModal')?.classList.add('hidden');
     $('topLeftBox')?.classList.remove('dev-theme');
   }
@@ -2710,7 +2714,10 @@ class ShornjaysGame {
     this.phase = 'playing';
     this.mode = 'night';
     beginOffice(this);
-    if (this.preview) this.audio.setDevSilent(true);
+    if (this.preview) {
+      this.audio.setDevSilent(true);
+      $('devPreviewTools').classList.remove('hidden');
+    }
     this.tabMenuOpen = false;
     this.endingChoiceOpen = false;
     this.endings.reset(this.world, this.audio);
@@ -2811,6 +2818,7 @@ class ShornjaysGame {
     this.mode = 'night';
     this.tabMenuOpen = false;
     this.devTestActive = true;
+    $('devPreviewTools').classList.remove('hidden');
     beginOffice(this);
     this.freecamActive = false;
     this.freecamSpeed = 6.5;
@@ -2875,8 +2883,8 @@ class ShornjaysGame {
   }
 
   _previewFive(finale, night = 5, shift = 'night') {
-    if (!this.devUnlocked || !this.devTestActive || this.mp.active || this.phase !== 'playing') return;
-    this.preview = {
+    if (!this.devUnlocked || (!this.devTestActive && !this.preview) || this.mp.active || this.phase !== 'playing') return;
+    this.preview ||= {
       currentNight: this.currentNight, ryanThomasNoteFound: this.ryanThomasNoteFound,
       completedNights: this.completedNights, endingsUnlocked: this.endingsUnlocked,
       discoveredClues: this.discoveredClues, evidence: this.evidence, saveFlags: this.saveFlags,
@@ -2907,6 +2915,7 @@ class ShornjaysGame {
   }
 
   _clearOverlays() {
+    $('devPreviewTools')?.classList.add('hidden');
     this.vaultOpen = this.mapOpen = this.tabMenuOpen = this.dialogueOpen = false;
     this.devDebugPanelOpen = this.freecamActive = this.mpModalOpen = false;
     this.nearestTarget = null;
