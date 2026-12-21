@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 import { createPS1Material, makeCanvasTexture } from './graphics.js';
 import { createCharacterModel, animateCharacterModel, SHORN_STRIDE_LENGTH } from './characters.js';
+import { BridgeChase } from './chase.js';
 
 // Exact 90-Second Opening Sequence Timeline (75s car journey + 15s office team greeting = 90s total!)
 export const OPENING_DURATION_DRIVE = 75.0;  // 0:00 .. 1:15 inside car
@@ -95,20 +96,14 @@ export class OpeningDriveSequence {
     this._shornTable = this._buildShornTraversalTable();
     this.bridgeStartDist = this._distAtTime(22.5);
     this.bridgeEndDist   = this._distAtTime(34.0);
-    this.returnStopDist  = this.bridgeStartDist - 9.0; // Park cleanly in front of Old Timber Bridge!
     this.shornRoadDist   = this._distAtTime(45.5) + 6.4; // Centered directly in halogen beam at 0:42..0:49!
     this.lotStartDist    = this._distAtTime(60.5);
     this.parkStopDist    = this._distAtTime(70.5);
 
     // Night 5 Non-Canon Good Ending ("THE BRIDGE") mode state — reuses exact same car, road & bridge!
     this.returnMode = false;
-    this.bridgePhase = 'idle'; // 'idle' | 'driving' | 'on_foot' | 'burning' | 'done'
+    this.bridgePhase = 'idle'; // idle, driving, done
     this.bridgeBurnT = 0;
-    this.bridgeShornCued = false;
-    this.footPos = new THREE.Vector3();
-    this.footYaw = 0;
-    this.footPitch = -0.04;
-    this.bridgeIgnitePos = new THREE.Vector3(this._roadX(this.bridgeStartDist), 0.25, -this.bridgeStartDist - 2.2);
 
     // Multiplayer shared 4-seat vehicle state (Seat 0 = Host Driver, Seats 1..3 = Passengers)
     this.seatIndex = 0;
@@ -126,7 +121,6 @@ export class OpeningDriveSequence {
     this._initEnvironment();
     this._initRoadLandmarks();
     this._initBridge();
-    this._initBridgeFire();
     this._initShornEncounter();
     this._initFacilityExterior();
     this._initPassingVehicle();
@@ -524,6 +518,7 @@ export class OpeningDriveSequence {
     const mirrorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.25, 0.058), createPS1Material({ color: 0x1e2c3e, emissive: 0x101c2c }));
     mirrorGlass.position.set(0, 1.42, -0.362);
     this.chassis.add(mirrorStem, mirrorBox, mirrorGlass);
+    this.mirrorParts = [mirrorStem, mirrorBox, mirrorGlass];
 
     this.freshener = new THREE.Group();
     this.freshener.position.set(0, 1.38, -0.38);
@@ -716,7 +711,7 @@ export class OpeningDriveSequence {
     ctx.fill();
 
     // Distance remaining to destination (Shornjays on Opening Drive; Old Bridge on Return Drive!)
-    const targetDist = this.returnMode ? this.returnStopDist : this.parkStopDist;
+    const targetDist = this.returnMode ? this.bridgeEndDist : this.parkStopDist;
     const remM = Math.max(0, Math.round(targetDist - this.carDist));
     ctx.fillStyle = this.returnMode ? '#ffbe70' : '#92e8c4';
     ctx.font = 'bold 8px monospace';
@@ -995,74 +990,6 @@ export class OpeningDriveSequence {
     this.bridgeGroup = g;
   }
 
-  /**
-   * Builds the 3D Old Bridge Fuel Spill Marker & Burning Flames VFX for Night 5 Good Ending ("THE BRIDGE").
-   */
-  _initBridgeFire() {
-    const bx = this._roadX(this.bridgeStartDist);
-    const bz = -this.bridgeStartDist;
-
-    // Fuel spill & lighter ignition marker on near bridge planks
-    const spillMat = createPS1Material({
-      color: 0x1a150e,
-      emissive: 0x5c3a0e,
-      emissiveIntensity: 0.45,
-      transparent: true,
-      opacity: 0.85,
-    });
-    this.bridgeFuelMarker = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.35, 0.04, 10), spillMat);
-    this.bridgeFuelMarker.position.set(bx, 0.19, bz - 2.2);
-    this.bridgeFuelMarker.visible = false;
-    this.scene.add(this.bridgeFuelMarker);
-
-    // Bridge Fire Group spanning 26 meters down the wooden bridge deck & side trusses!
-    const fg = new THREE.Group();
-    fg.visible = false;
-    this.scene.add(fg);
-    this.bridgeFireGroup = fg;
-    this.bridgeFlames = [];
-    this.bridgeEmbers = [];
-    this.bridgeFireLights = [];
-
-    const flameOuter = createPS1Material({ color: 0xff5a12, emissive: 0xff4008, emissiveIntensity: 1.6, transparent: true, opacity: 0.90 });
-    const flameInner = createPS1Material({ color: 0xffe470, emissive: 0xffcb34, emissiveIntensity: 1.9, transparent: true, opacity: 0.94 });
-    const emberMat = createPS1Material({ color: 0xffb238, emissive: 0xff7b14, emissiveIntensity: 1.8 });
-
-    for (let i = 0; i < 22; i++) {
-      // Frame both timber bridge rails & rear deck blaze cleanly so Upright Shorn's silhouette
-      // stands unmistakably backlit in the center fire corridor!
-      const isRearCenter = i >= 16 && (i % 3 === 0);
-      const side = isRearCenter ? 0 : ((i % 2 === 0) ? -1.85 : 1.85);
-      const zOff = -1.2 - i * 1.15;
-      const sc = isRearCenter ? 1.15 : (0.85 + (i % 4) * 0.18);
-      const pair = new THREE.Group();
-      pair.position.set(bx + side + Math.sin(i * 2.1) * 0.28, 0.18, bz + zOff);
-      const o = new THREE.Mesh(new THREE.ConeGeometry(0.55 * sc, 2.2 * sc, 6), flameOuter);
-      o.position.y = 1.05 * sc;
-      const inn = new THREE.Mesh(new THREE.ConeGeometry(0.30 * sc, 1.50 * sc, 5), flameInner);
-      inn.position.y = 0.72 * sc;
-      pair.add(o, inn);
-      fg.add(pair);
-      this.bridgeFlames.push({ grp: pair, baseScale: sc, phase: i * 0.93 });
-    }
-
-    for (let i = 0; i < 34; i++) {
-      const em = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.09), emberMat);
-      const ex = bx + (Math.random() - 0.5) * 5.2;
-      const ez = bz - Math.random() * 24.0;
-      em.position.set(ex, 0.4 + Math.random() * 4.5, ez);
-      fg.add(em);
-      this.bridgeEmbers.push({ mesh: em, bx: ex, bz: ez, speed: 1.2 + Math.random() * 2.0, phase: Math.random() * 6.28 });
-    }
-
-    for (const zOff of [-3.5, -10.5, -18.0]) {
-      const fl = new THREE.PointLight(0xff6b1c, 0.0, 28.0, 1.0);
-      fl.position.set(bx, 2.6, bz + zOff);
-      fg.add(fl);
-      this.bridgeFireLights.push(fl);
-    }
-  }
-
   _initShornEncounter() {
     this.shornModel = createCharacterModel('shorn');
     this.shornRoot = this.shornModel.root;
@@ -1172,15 +1099,14 @@ export class OpeningDriveSequence {
   }
 
   start(opts = {}) {
+    this.chase?.dispose();
+    this.chase = null;
     if (opts && (opts.seatIndex !== undefined || opts.occupiedSeats !== undefined)) {
       this.setMultiplayerSeat(opts.seatIndex ?? this.seatIndex, opts.occupiedSeats ?? [0]);
     }
     this.returnMode = false;
     this.bridgePhase = 'idle';
     this.bridgeBurnT = 0;
-    this.bridgeShornCued = false;
-    if (this.bridgeFuelMarker) this.bridgeFuelMarker.visible = false;
-    if (this.bridgeFireGroup) this.bridgeFireGroup.visible = false;
     if (this.camera.parent !== this.camMount) {
       this.camMount.add(this.camera);
     }
@@ -1242,11 +1168,11 @@ export class OpeningDriveSequence {
   }
 
   stop() {
+    this.chase?.dispose();
+    this.chase = null;
     this.active = false;
     this.returnMode = false;
     this.bridgePhase = 'idle';
-    if (this.bridgeFuelMarker) this.bridgeFuelMarker.visible = false;
-    if (this.bridgeFireGroup) this.bridgeFireGroup.visible = false;
     if (this.camera.parent !== this.camMount) {
       this.camMount.add(this.camera);
       this.camera.position.set(0, 0, 0);
@@ -1263,11 +1189,10 @@ export class OpeningDriveSequence {
     this.returnMode = true;
     this.bridgePhase = 'driving';
     this.bridgeBurnT = 0;
-    this.bridgeShornCued = false;
     this.t = 0;
-    this.carDist = Math.max(0, this.returnStopDist - 230.0);
-    this.speed = 13.0;
-    this.prevSpeed = 13.0;
+    this.carDist = this.bridgeStartDist - 570;
+    this.speed = this.prevSpeed = this.latOffset = 0;
+    this.chase = new BridgeChase(this);
     this.radioOn = false;
     this.shornMusicCut = true;
     this.inPark = false;
@@ -1276,98 +1201,32 @@ export class OpeningDriveSequence {
     this.shornRoot.visible = false;
     this.shornRoot.scale.set(1, 1, 1);
     if (this.passingCar) this.passingCar.visible = false;
-    if (this.bridgeFuelMarker) this.bridgeFuelMarker.visible = false;
-    if (this.bridgeFireGroup) this.bridgeFireGroup.visible = false;
     this._syncReturnDrive(0.016, null, null);
     this._redrawDashboard();
     this._redrawRadio();
     this._redrawGPS();
   }
 
-  seekReturnDriveToBridge() {
-    if (!this.returnMode) return;
-    this.t = 24.5;
-    this.carDist = this.returnStopDist;
-    this.speed = 0;
-    this.inPark = true;
-    this._enterBridgeOnFoot();
-  }
-
-  _enterBridgeOnFoot() {
-    this.bridgePhase = 'on_foot';
-    this.inPark = true;
-    this.speed = 0;
-    this.turnSignal = 0;
-    const bx = this._roadX(this.bridgeStartDist);
-    const bz = -this.bridgeStartDist;
-    this.bridgeIgnitePos.set(bx, 0.25, bz - 2.2);
-
-    // Park car straight facing the Old Bridge deck with halogen beams lighting up the timber planks!
-    this.carRig.position.set(bx + 1.05, 0, bz + 8.6);
-    this.carRig.rotation.set(0, 0, 0);
-    for (const hl of this.headlights) hl.intensity = 165.0;
-    this.nearBeam.intensity = 42.0;
-    this.farBeam.intensity = 65.0;
-
-    // Detach player camera outside driver's door for playable 1st-person bridge walk!
-    this.scene.add(this.camera);
-    this.footPos.set(bx - 0.65, 1.62, bz + 7.2);
-    this.footYaw = 0.0;
-    this.footPitch = -0.04;
-    this.camera.position.copy(this.footPos);
-    this.camera.rotation.set(this.footPitch, this.footYaw, 0);
-    if (this.bridgeFuelMarker) this.bridgeFuelMarker.visible = true;
-  }
-
-  canIgniteBridge() {
-    if (!this.returnMode || this.bridgePhase !== 'on_foot') return false;
-    const d = Math.hypot(this.footPos.x - this.bridgeIgnitePos.x, this.footPos.z - this.bridgeIgnitePos.z);
-    return d <= 4.4;
-  }
-
-  igniteBridge(audio) {
-    if (!this.returnMode || this.bridgePhase !== 'on_foot') return false;
-    this.bridgePhase = 'burning';
-    this.bridgeBurnT = 0;
-    this.bridgeShornCued = false;
-    if (this.bridgeFuelMarker) this.bridgeFuelMarker.visible = false;
-    if (this.bridgeFireGroup) this.bridgeFireGroup.visible = true;
-    audio?.playIgniteWhoosh?.();
-    return true;
-  }
-
   _syncReturnDrive(dt, audio, keys) {
     const safeDt = Math.max(0.004, Math.min(0.05, dt));
-    const rem = Math.max(0, this.returnStopDist - this.carDist);
-
-    // Smooth ~22s urgent forest drive decelerating naturally in front of the Old Timber Bridge!
-    let targetSpeed = rem > 36 ? 13.8 : (rem > 10 ? 7.5 : Math.max(0, rem * 0.72));
+    const targetSpeed = this.chase.advance(safeDt, keys || {}, audio);
     if (!this.isPassenger) {
-      if (rem > 20 && keys?.KeyW) targetSpeed = Math.min(16.8, targetSpeed + 2.4);
-      else if (rem > 12 && keys?.KeyS) targetSpeed = Math.max(5.5, targetSpeed - 3.5);
-    }
-    if (rem <= 0.45) {
-      targetSpeed = 0;
-      this.inPark = true;
-    }
+      const accelRate = targetSpeed < this.speed ? 3.8 : 2.3;
+      this.prevSpeed = this.speed;
+      this.speed += (targetSpeed - this.speed) * Math.min(1, safeDt * accelRate);
+      if (this.speed < 0.05 && targetSpeed === 0) this.speed = 0;
+      this.accel = (this.speed - this.prevSpeed) / safeDt;
+      this.carDist += this.speed * safeDt;
+      this._updateTransmission(safeDt);
 
-    const accelRate = targetSpeed < this.speed ? 3.8 : 2.3;
-    this.prevSpeed = this.speed;
-    this.speed += (targetSpeed - this.speed) * Math.min(1, safeDt * accelRate);
-    if (this.speed < 0.05 && targetSpeed === 0) this.speed = 0;
-    this.accel = (this.speed - this.prevSpeed) / safeDt;
-    this.carDist = Math.min(this.returnStopDist, this.carDist + this.speed * safeDt);
-    this._updateTransmission(safeDt);
-
-    // Steering & lane keeping
-    const rawSteer = this.isPassenger ? 0 : ((keys?.KeyA ? -1 : 0) + (keys?.KeyD ? 1 : 0));
-    this.steerInput += (rawSteer * (this.inPark ? 0 : 1) - this.steerInput) * Math.min(1, safeDt * 7.0);
-    const speedSens = 1.0 / (1.0 + this.speed * 0.088);
-    const prefLane = rem < 32 ? 0.0 : 0.72;
-    const assistPull = (Math.abs(rawSteer) < 0.1 || rem < 24) ? 2.4 : 0.65;
-    const steerForce = this.steerInput * (this.speed > 0.2 ? 3.9 * speedSens : 0) + (prefLane - this.latOffset) * assistPull;
-    this.latVel += (steerForce - this.latVel * 3.8) * safeDt;
-    this.latOffset = Math.max(-2.0, Math.min(2.0, this.latOffset + this.latVel * safeDt));
+      const rawSteer = Number(!!keys?.KeyD) - Number(!!keys?.KeyA);
+      this.steerInput += (rawSteer - this.steerInput) * Math.min(1, safeDt * 7);
+      const narrow = THREE.MathUtils.smoothstep(this.carDist, this.bridgeStartDist-32, this.bridgeStartDist-3);
+      const limit = 2.18 - narrow*.7;
+      const lateral = this.speed > .2 ? this.steerInput * (4.6 - narrow*2.6) : 0;
+      this.latVel += (lateral - this.latVel) * safeDt * 8;
+      this.latOffset = THREE.MathUtils.clamp(this.latOffset + this.latVel * safeDt, -limit, limit);
+    }
 
     const cx = this._roadX(this.carDist);
     const cz = -this.carDist;
@@ -1438,121 +1297,7 @@ export class OpeningDriveSequence {
       rec.mesh.rotation.y = h2 * Math.PI * 2;
     }
 
-    this.fadeAlpha = this.t < 1.2 ? (1.0 - this.t / 1.2) : 0.0;
-    if (rem <= 0.6 && this.speed <= 0.15) {
-      audio?.playSwitchClick?.(0.82);
-      audio?.updateCarAudio?.({ speed: 0, rpm: 0, engineRunning: false });
-      this._enterBridgeOnFoot();
-    }
-  }
-
-  _updateBridgeOnFoot(dt, audio, keys) {
-    const bx = this._roadX(this.bridgeStartDist);
-    const bz = -this.bridgeStartDist;
-    const moveSpd = 3.2;
-    let mx = 0, mz = 0;
-    const sinY = Math.sin(this.footYaw), cosY = Math.cos(this.footYaw);
-    if (keys?.KeyW) { mx -= sinY; mz -= cosY; }
-    if (keys?.KeyS) { mx += sinY; mz += cosY; }
-    if (keys?.KeyA) { mx -= cosY; mz += sinY; }
-    if (keys?.KeyD) { mx += cosY; mz -= sinY; }
-    const mlen = Math.hypot(mx, mz);
-    if (mlen > 0.01) {
-      this.footPos.x += (mx / mlen) * moveSpd * dt;
-      this.footPos.z += (mz / mlen) * moveSpd * dt;
-    }
-    this.footPos.x = Math.max(bx - 2.15, Math.min(bx + 2.15, this.footPos.x));
-    this.footPos.z = Math.max(bz - 4.8, Math.min(bz + 9.2, this.footPos.z));
-    const bob = mlen > 0.01 ? Math.sin(this.t * 9.5) * 0.04 : 0;
-    this.camera.position.set(this.footPos.x, 1.62 + bob, this.footPos.z);
-    this.camera.rotation.set(this.footPitch, this.footYaw, 0);
-    this.fadeAlpha = 0;
-  }
-
-  _updateBridgeBurning(dt, audio) {
-    this.bridgeBurnT += dt;
-    const bt = this.bridgeBurnT;
-    const bx = this._roadX(this.bridgeStartDist);
-    const bz = -this.bridgeStartDist;
-
-    // Smoothly retreat camera onto the safe road apron while preserving player free-look!
-    const targetZ = bz + 6.4;
-    const targetX = bx - 0.35;
-    this.footPos.x += (targetX - this.footPos.x) * Math.min(1, dt * 1.8);
-    this.footPos.z += (targetZ - this.footPos.z) * Math.min(1, dt * 1.8);
-    this.camera.position.set(this.footPos.x, 1.64, this.footPos.z);
-    this.camera.rotation.set(this.footPitch, this.footYaw, 0);
-
-    // Fire growth & roaring flames across bridge deck
-    const fireLvl = bt < 2.2 ? Math.min(1.0, bt / 2.2) : (bt > 12.2 ? Math.max(0.25, 1.0 - (bt - 12.2) * 0.25) : 1.0);
-    audio?.updateFireAudio?.(fireLvl);
-
-    for (const f of this.bridgeFlames) {
-      const flick = 0.8 + Math.sin(this.t * 15 + f.phase) * 0.18 + Math.cos(this.t * 24 + f.phase) * 0.10;
-      const sc = fireLvl * flick;
-      f.grp.scale.set(sc, sc * (0.95 + Math.sin(this.t * 11 + f.phase) * 0.2), sc);
-      f.grp.rotation.y = this.t * 1.3 + f.phase;
-    }
-    for (const em of this.bridgeEmbers) {
-      em.mesh.position.y += em.speed * dt;
-      em.mesh.position.x = em.bx + Math.sin(this.t * 2.8 + em.phase) * 0.55;
-      if (em.mesh.position.y > 7.5) em.mesh.position.y = 0.4;
-    }
-    for (let i = 0; i < this.bridgeFireLights.length; i++) {
-      const pulse = 0.84 + Math.sin(this.t * 17 + i * 2.2) * 0.16;
-      this.bridgeFireLights[i].intensity = 46.0 * fireLvl * pulse;
-    }
-
-    // Upright Form B SHORN arrives onto the blazing bridge & is defeated in the flames!
-    if (bt >= 1.8 && bt <= 13.0) {
-      this.shornRoot.visible = true;
-      if (!this.bridgeShornCued && bt >= 2.1) {
-        this.bridgeShornCued = true;
-        audio?.playShornCue?.(0);
-      }
-      if (bt < 8.4) {
-        const u = (bt - 1.8) / 6.6; // Stalks from far bridge toward center flames!
-        const sz = bz - 22.0 + u * 15.2;
-        this.shornRoot.position.set(bx, 0.16, sz);
-        this.shornRoot.rotation.set(0, 0, 0);
-        this.shornRoot.scale.set(1, 1, 1);
-        animateCharacterModel(this.shornModel, 'walk', this.t, bt * 3.4, true, { formBlend: 1.0 });
-      } else {
-        // Engulfed by the burning bridge — staggers, collapses & dissolves into fire!
-        const dU = Math.min(1.0, (bt - 8.4) / 4.4);
-        if (dU < 0.08 && !this._bridgeDeathScream) {
-          this._bridgeDeathScream = true;
-          audio?.playShornCue?.(0);
-        }
-        const shakeX = (Math.random() - 0.5) * 0.24 * (1 - dU);
-        this.shornRoot.position.set(bx + shakeX, 0.16 - dU * 1.15, bz - 6.8);
-        this.shornRoot.rotation.set(dU * 1.35, Math.sin(bt * 9) * 0.25, dU * 0.45);
-        const shrink = Math.max(0.05, 1.0 - Math.max(0, (dU - 0.55) / 0.45));
-        this.shornRoot.scale.set(shrink, shrink, shrink);
-        animateCharacterModel(this.shornModel, 'jumpscare', this.t, bt * 6.0, true, { formBlend: 1.0 });
-      }
-    } else {
-      this.shornRoot.visible = false;
-    }
-
-    // Pre-dawn clearing once Shorn is destroyed (12.8..15.4s)
-    if (bt >= 12.6) {
-      const dawn = Math.min(1, (bt - 12.6) / 2.6);
-      this.scene.background.setRGB(0.04 + dawn * 0.08, 0.06 + dawn * 0.10, 0.12 + dawn * 0.16);
-      this.scene.fog.color.copy(this.scene.background);
-      this.fadeAlpha = Math.min(1.0, Math.max(0, (bt - 13.8) / 1.6));
-    } else {
-      this.fadeAlpha = 0;
-    }
-
-    if (bt >= 15.4) {
-      this.bridgePhase = 'done';
-      this.active = false;
-      this._bridgeDeathScream = false;
-      audio?.updateFireAudio?.(0);
-      return { finished: true, endingId: 'the_bridge', fadeAlpha: 1.0 };
-    }
-    return { finished: false, fadeAlpha: this.fadeAlpha, phase: 'burning', burnT: bt };
+    this.chase.present(safeDt, audio);
   }
 
   /**
@@ -1587,6 +1332,7 @@ export class OpeningDriveSequence {
       inPark: this.inPark,
       engineOff: this.engineOff,
       returnMode: this.returnMode,
+      ...(this.chase ? { chase: this.chase.snapshot() } : {}),
       bridgePhase: this.bridgePhase,
       bridgeBurnT: +this.bridgeBurnT.toFixed(3),
     };
@@ -1624,25 +1370,8 @@ export class OpeningDriveSequence {
     if (typeof net.engineOff === 'boolean') this.engineOff = net.engineOff;
 
     if (this.returnMode && net.bridgePhase) {
-      if (net.bridgePhase === 'on_foot' && this.bridgePhase === 'driving') {
-        this._enterBridgeOnFoot();
-        // Offset each player slightly beside the parked car so teammates stand side-by-side cleanly!
-        const sideOff = (this.seatIndex - 1.5) * 0.72;
-        this.footPos.x += sideOff;
-      } else if (net.bridgePhase === 'burning' && this.bridgePhase !== 'burning') {
-        this.igniteBridge(audio);
-      }
-      if (net.bridgePhase === 'burning' && typeof net.bridgeBurnT === 'number') {
-        if (Math.abs(net.bridgeBurnT - this.bridgeBurnT) > 0.5) this.bridgeBurnT = net.bridgeBurnT;
-      }
-      if (this.bridgePhase === 'driving') {
-        this.fadeAlpha = Math.max(0, 1.0 - this.t / 1.4);
-        this._syncReturnDrive(dt, audio, null);
-      } else if (this.bridgePhase === 'on_foot') {
-        this._updateBridgeOnFoot(dt, audio, null);
-      } else if (this.bridgePhase === 'burning') {
-        this._updateBridgeBurning(dt, audio);
-      }
+      if (net.chase) this.chase.restore(net.chase);
+      this._syncReturnDrive(dt, audio, null);
       return;
     }
 
@@ -1718,11 +1447,6 @@ export class OpeningDriveSequence {
   }
 
   applyLookDelta(dx, dy) {
-    if (this.returnMode && (this.bridgePhase === 'on_foot' || this.bridgePhase === 'burning')) {
-      this.footYaw -= dx;
-      this.footPitch = Math.max(-0.75, Math.min(0.75, this.footPitch - dy));
-      return;
-    }
     this.lookYaw = Math.max(-1.22, Math.min(1.22, this.lookYaw - dx));
     this.lookPitch = Math.max(-0.42, Math.min(0.52, this.lookPitch - dy));
   }
@@ -2047,18 +1771,15 @@ export class OpeningDriveSequence {
           rpm: this.rpm,
           gear: this.gear,
           engineRunning: !this.inPark,
-          onBridge: false,
+          onBridge: this.carDist >= this.bridgeStartDist,
           rattle: Math.abs(this.suspVel) * 1.2,
           shifting: this.shiftTimer > 0,
         });
-        return { finished: false, fadeAlpha: this.fadeAlpha, phase: this.bridgePhase };
-      }
-      if (this.bridgePhase === 'on_foot') {
-        this._updateBridgeOnFoot(dt, audio, keys);
-        return { finished: false, fadeAlpha: 0, phase: 'on_foot', canIgnite: this.canIgniteBridge() };
-      }
-      if (this.bridgePhase === 'burning') {
-        return this._updateBridgeBurning(dt, audio);
+        if (this.chase.retry) this.startReturnDrive();
+        if (this.bridgePhase !== 'done') return { finished: false, fadeAlpha: this.fadeAlpha, phase: this.bridgePhase };
+        this.chase.dispose();
+        this.chase = null;
+        this.active = false;
       }
       return { finished: true, endingId: 'the_bridge', fadeAlpha: 1.0 };
     }

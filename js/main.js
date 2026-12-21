@@ -1316,9 +1316,6 @@ class ShornjaysGame {
         $('hud').classList.add('hidden');
         $('prompt').classList.add('hidden');
       }
-      if (es.bridgePhase === 'burning' && this.openingSeq.bridgePhase !== 'burning') {
-        this.openingSeq.igniteBridge(this.audio);
-      }
       if (driveState) this.mpPendingDrive = driveState;
     }
   }
@@ -2082,12 +2079,8 @@ class ShornjaysGame {
       if (this.phase === 'ending') {
         if (this.endingChoiceOpen) return;
         if (this.endings.isUsingOpeningRenderer()) {
-          if (e.code === 'KeyE' && this.openingSeq?.canIgniteBridge?.()) {
-            if (this.mp.active) {
-              this.mp.sendInteract('ending_ignite_bridge', 'world');
-            } else {
-              this.openingSeq.igniteBridge(this.audio);
-            }
+          if (e.code === 'KeyE' && (!this.mp.active || this.mp.isHost())) {
+            this.openingSeq.chase?.press();
             return;
           }
           if (!this.mp.active || this.mp.isHost()) {
@@ -2970,6 +2963,7 @@ class ShornjaysGame {
   }
 
   _showEndingScreen(endingId) {
+    if (endingId === 'the_bridge') this.openingSeq?.stop();
     const meta = ENDING_METADATA[endingId] || ENDING_METADATA.shorn_escapes;
     this.phase = 'ending_screen';
     this.endingChoiceOpen = false;
@@ -4140,7 +4134,6 @@ class ShornjaysGame {
           }
           res = {
             fadeAlpha: this.openingSeq.fadeAlpha || 0,
-            canIgniteBridge: Boolean(this.openingSeq.canIgniteBridge?.()),
           };
         } else {
           res = this.endings.update(dt, this.elapsed, null, this.keys);
@@ -4155,17 +4148,11 @@ class ShornjaysGame {
           }
         }
         this._setSceneFade(res?.fadeAlpha || 0);
-        const promptEl = $('prompt');
-        if (promptEl) {
-          if (res?.canIgniteBridge) {
-            promptEl.textContent = 'POUR FUEL & IGNITE THE OLD BRIDGE [E]';
-            promptEl.classList.remove('hidden');
-          } else {
-            promptEl.classList.add('hidden');
-          }
-        }
+        $('hud').classList.add('hidden');
+        $('prompt').classList.add('hidden');
         if (this.phase === 'ending') {
-          this.pipeline.render(this.openingSeq.scene, this.openingSeq.camera, {
+          const camera = this.openingSeq.chase?.renderMirror(this.renderer) || this.openingSeq.camera;
+          this.pipeline.render(this.openingSeq.scene, camera, {
             time: this.elapsed,
             dayMode: false,
             cctv: false,

@@ -34,7 +34,7 @@ export const ENDING_METADATA = {
     isGood: true,
     summary:
       'Following Ryan Thomas\'s warning, you drove back down the forest road and burned the Old Timber Bridge before dawn. ' +
-      'Shorn stepped into the blaze and perished with his crossing. Back at the office, Rohan, Bailey, Davud, Arkin, and Sanjay woke up with no memory of the night—and the miserable Deepwoken update was never shipped.',
+      'Shorn lost his grip and died in the flames. The possession ended. Rohan, Bailey, Davud, Arkin, and Sanjay woke up safe, and the final Deepwoken update was never shipped.',
   },
 };
 
@@ -102,10 +102,7 @@ export class EndingsController {
         return 'OBJECTIVE: EXIT FRONT DOORS TO PARKING LOT & ENTER YOUR CAR [E]';
       }
       if (this.stage === 'bridge_drive') {
-        const bp = this.openingSeq?.bridgePhase;
-        if (bp === 'driving') return 'OBJECTIVE: DRIVE BACK TO THE OLD TIMBER BRIDGE';
-        if (bp === 'on_foot') return 'OBJECTIVE: WALK ONTO THE OLD BRIDGE & POUR FUEL / IGNITE [E]';
-        if (bp === 'burning') return 'THE BRIDGE IS BURNING — SHORN CANNOT ESCAPE THE FLAMES!';
+        return this.openingSeq?.chase?.prompt || '';
       }
     }
     return '';
@@ -273,7 +270,6 @@ export class EndingsController {
         finished: false,
         fadeAlpha: this.fadeAlpha,
         bridgePhase: res?.phase,
-        canIgniteBridge: Boolean(res?.canIgnite),
       };
     }
 

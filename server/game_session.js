@@ -947,6 +947,7 @@ export class GameSession {
         steerInput: Number(drivePayload?.steerInput) || 0,
         inPark: Boolean(drivePayload?.inPark),
         bridgePhase: drivePayload?.bridgePhase || this.world.endingState.bridgePhase,
+        chase: drivePayload?.chase,
         bridgeBurnT: Number(drivePayload?.bridgeBurnT) || 0,
       };
       if (drivePayload?.bridgePhase) {
@@ -1064,13 +1065,6 @@ export class GameSession {
         es.bridgeBurnT = 0;
         this.world.driveState = { returnMode: true, t: 0, carDist: 0, speed: 13.0, latOffset: 0.72, bridgePhase: 'driving', bridgeBurnT: 0 };
         this.emitRoom('ending:update', { endingState: { ...es }, driveState: { ...this.world.driveState }, toast: 'ALL SURVIVORS BOARDED — DRIVING TO THE OLD BRIDGE!' });
-        return;
-      }
-      if (targetId === 'ending_ignite_bridge' && es.endingType === 'the_bridge' && es.stage === 'bridge_drive' && es.bridgePhase === 'on_foot') {
-        es.bridgePhase = 'burning';
-        es.bridgeBurnT = 0;
-        if (this.world.driveState) this.world.driveState.bridgePhase = 'burning';
-        this.emitRoom('ending:update', { endingState: { ...es }, driveState: this.world.driveState, toast: `${p.displayName.toUpperCase()} IGNITED THE OLD TIMBER BRIDGE!` });
         return;
       }
       return;
@@ -1573,12 +1567,6 @@ export class GameSession {
         es.cinematicT += dt;
         if (es.cinematicT >= 15.6) {
           this._completeEnding('shorn_escapes');
-          return;
-        }
-      } else if (es.endingType === 'the_bridge' && es.stage === 'bridge_drive' && es.bridgePhase === 'burning') {
-        es.bridgeBurnT += dt;
-        if (es.bridgeBurnT >= 15.4) {
-          this._completeEnding('the_bridge');
           return;
         }
       }
