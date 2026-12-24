@@ -11,10 +11,23 @@ for (let night = 1; night <= 5; night++) {
   battery.tick(OFFICE.nightSeconds * .6, camp);
   assert.equal(battery.power, 0, 'camping must exhaust power');
   const ordinary = new Office(night);
-  ordinary.tick(OFFICE.nightSeconds, { lamp: true });
+  ordinary.tick(OFFICE.nightSeconds - 100, { lamp: true });
   ordinary.tick(70, { pc: true, camera: true });
   ordinary.tick(30, camp);
-  assert.ok(ordinary.power > 20);
+  assert.ok(ordinary.power > 0);
+  const idle = new Office(night);
+  const sealed = new Office(night);
+  idle.tick(10, {});
+  sealed.tick(10, { northClosed:true, eastClosed:true, ventClosed:true });
+  assert.equal(sealed.power, idle.power);
+  assert.ok(idle.power < 100);
+  for (const id of ['lamp','northLight','eastLight','camera','fuseFault']) {
+    const active = new Office(night);
+    active.tick(10, { [id]: true });
+    assert.ok(active.power < idle.power, id);
+    active.tick(1, {});
+    assert.equal(active.load, idle.load);
+  }
   const director = new NightDirector();
   director.startNight(night, { duration: OFFICE.nightSeconds });
   const { minAttacks, maxAttacks } = NIGHT_RULES[night];

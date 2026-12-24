@@ -169,6 +169,21 @@ assert.equal(lob.world.currentNight, 5);
 assert.equal(lob.director.getRules().maxAttacks, 8);
 assert.equal(p2.alive, true, 'Eliminated player must revive on next Night!');
 
+lob.office.power = .001;
+lob.world.doors.northClosed = lob.world.doors.eastLight = true;
+lob.world.cctvOpen = lob.world.coolerOn = true;
+lob._tickNightShift(.1);
+assert.equal(lob.office.power, 0);
+assert.equal(lob.world.officeLightOn || lob.world.cctvOpen || lob.world.coolerOn ||
+  lob.world.doors.northClosed || lob.world.doors.eastLight, false);
+lob._tickNightShift(4);
+assert.equal(lob.status, 'playing');
+lob._tickNightShift(.6);
+assert.equal(lob.status, 'gameover');
+assert.equal(lob.world.gameOverInfo.blackout, true);
+lob.enterNightShift();
+assert.equal(lob.office.power, 100);
+
 // Simulate reaching 6:00 AM on Night 5 via real _tickNightShift -> opens ending_choice
 lob.world.nightSeconds = 359.95;
 lob._tickNightShift(0.1);

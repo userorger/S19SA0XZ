@@ -1,8 +1,8 @@
 export const OFFICE = {
   nightSeconds: 280,
   // Percentage points per second. Short activations pay at least 250 ms.
-  rates: { pc: .045, camera: .14, lamp: .11, northLight: .19, eastLight: .19,
-    northClosed: .31, eastClosed: .31, ventClosed: .20, cooler: .33 },
+  rates: { generator: .115, fuseFault: .49, pc: .06, camera: .22, lamp: .115,
+    northLight: .29, eastLight: .29, cooler: .74 },
   scale: [.68, .80, .88, .95, 1],
   watchSeconds: [12, 11, 10, 9, 8],
   decay: .28, grace: 1.5, minimumUse: .25, blackout: 4.5,
@@ -28,7 +28,7 @@ export class Office {
     const scale = OFFICE.scale[this.night - 1];
     this.load = 0;
     for (const [id, rate] of Object.entries(OFFICE.rates)) {
-      if (!devices[id]) {
+      if (id !== 'generator' && !devices[id]) {
         delete this.billing[id];
         continue;
       }
@@ -63,7 +63,7 @@ export class Office {
 
   label() {
     const warning = this.power <= 10 ? 'CRITICAL · ' : this.power <= 25 ? 'LOW · ' : '';
-    return warning + 'POWER ' + Math.ceil(this.power) + '%  ' +
+    return (this.billing.fuseFault ? 'FUSE DRAIN · ' : '') + warning + 'POWER ' + Math.ceil(this.power) + '%  ' +
       '▮'.repeat(Math.min(5, Math.ceil(this.load * 4))).padEnd(5, '·');
   }
 }
@@ -94,7 +94,7 @@ export function persistOffice(game) {
 export function tickOffice(game, dt, watching, feed) {
   const { office, cameraSys, charMgr, winXS, doors, world } = game;
   const id = watching ? feed.def.id : null;
-  const trip = office.tick(dt, { ...doors, pc: winXS.isOpen, camera: watching,
+  const trip = office.tick(dt, { ...doors, pc: winXS.isOpen, camera: winXS.isCameraAppActive(), fuseFault: game.maintenance.systems.OFFICE_FUSES.broken,
     cooler: game.coolerOn, lamp: game.officeLightOn }, id, !feed.signalLost);
   if (trip) {
     office.lastMoved = charMgr.advanceOnLoss({
@@ -108,11 +108,19 @@ export function tickOffice(game, dt, watching, feed) {
     persistOffice(game);
     game.saveIn = .4;
   }
+  displayPower(office, winXS.isOpen);
+  if (!office.power) startBlackout(game);
+}
+
+export function displayPower(office, desktop) {
   const meter = document.getElementById('officePower');
   meter.textContent = office.label();
   meter.dataset.level = office.power <= 10 ? 'critical' : office.power <= 25 ? 'low' : '';
-  meter.classList.toggle('desktop', winXS.isOpen);
-  if (office.power > 0) return;
+  meter.classList.toggle('desktop', desktop);
+}
+
+export function startBlackout(game, previewFaces = false) {
+  const { doors, winXS, cameraSys } = game;
   game.phase = 'blackout';
   game.outage = OFFICE.blackout;
   game.keys = {};
@@ -127,16 +135,39 @@ export function tickOffice(game, dt, watching, feed) {
   game.audio.setDevSilent(true);
   game.audio.master?.gain.setTargetAtTime(0, game.audio.ctx.currentTime, .06);
   document.getElementById('hud').classList.add('hidden');
-  document.getElementById('blackout').classList.remove('hidden');
+  const screen = document.getElementById('blackout');
+  screen.style.overflow = "hidden";
+  screen.replaceChildren('POWER LOST');
+  screen.classList.remove('hidden');
+  if (!previewFaces && (game.devTestActive || game.preview)) return;
+  // Keep the scene black. Reveal the cast around the edges after a beat.
+  const faces = Object.values(game.blackoutFaces);
+  faces.forEach((src, i) => {
+    const img = document.createElement('img');
+    img.src = src;
+    img.alt = '';
+    const angle = i * Math.PI * 2 / faces.length;
+    img.style.cssText = 'position:absolute;width:44vw;height:58vh;object-fit:cover;' +
+      'transform:translate(-50%,-50%);opacity:0;filter:grayscale(1) brightness(.52);' +
+      'mask-image:radial-gradient(ellipse,#000 26%,transparent 70%);' +
+      'left:' + (50 + 36 * Math.cos(angle)) + '%;top:' + (50 + 32 * Math.sin(angle)) + '%';
+    screen.append(img);
+    img.animate([{opacity:0},{opacity:1}], {delay:850,duration:110,fill:'forwards'});
+  });
+}
+
+export function endBlackout(game) {
+  const screen = document.getElementById('blackout');
+  screen.classList.add('hidden');
+  screen.replaceChildren('POWER LOST');
+  game.audio.setMuted(game.audio.muted);
+  game.audio.setDevSilent(game.devTestActive || !!game.preview);
 }
 
 export function tickBlackout(game, dt) {
   game.outage -= dt;
-  game.world.update(dt, game.elapsed, game._getSharedState());
-  if (game.outage > 0) return;
-  document.getElementById('blackout').classList.add('hidden');
-  game.audio.setMuted(game.audio.muted);
-  game.audio.setDevSilent(game.devTestActive || !!game.preview);
+  if (game.mp.active || game.outage > 0) return;
+  endBlackout(game);
   const enemy = game.charMgr.agents.find(a => a.id === 'shorn');
   game._triggerJumpscare(enemy, 'Office power failed.');
 }

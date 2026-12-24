@@ -15,7 +15,7 @@
  *     zero horror/audio, noclip Freecam, AI event feed & 3D debug tools.
  */
 
-import { OFFICE, beginOffice, tickOffice, tickBlackout, persistOffice, clearOffice } from './office.js';
+import { Office, displayPower, startBlackout, endBlackout, OFFICE, beginOffice, tickOffice, tickBlackout, persistOffice, clearOffice } from './office.js';
 import { addEvidence, restoreEvidence, showEvidence, updateGuidance, advanceIntro, greeting } from './guidance.js';
 import * as THREE from 'three';
 import {
@@ -192,6 +192,7 @@ class ShornjaysGame {
     // Facility & Door states
     this.temperature = GAME_CONFIG.TEMP_START;
     this.coolerOn = false;
+    this.blackoutFaces = JUMPSCARE_FACES;
     this.officeLightOn = true;
     this.doors = {
       northClosed: false,
@@ -946,6 +947,12 @@ class ShornjaysGame {
         }
       },
       onGameOver: (d) => {
+        if (d.blackout) {
+          if (this.phase === 'blackout') endBlackout(this);
+          this.outageResult = d;
+          this._triggerMultiplayerJumpscare('shorn', 'SHORN', d.summary, false);
+          return;
+        }
         this.spectating = false;
         this.spectateCCTV = false;
         $('spectatorHud')?.classList.add('hidden');
@@ -1196,6 +1203,14 @@ class ShornjaysGame {
 
   _applyMultiplayerTick(tick) {
     if (!tick || !this.mp.active) return;
+    if (tick.power != null && tick.mode === 'night' && this.phase === 'playing') {
+      this.office ??= new Office(this.currentNight);
+      this.office.power = tick.power;
+      this.office.load = tick.load;
+      this.office.billing.fuseFault = tick.fuseFault;
+      displayPower(this.office, this.winXS.isOpen);
+      if (tick.power === 0) startBlackout(this);
+    }
     if (typeof tick.dayMinutes === 'number') this.dayMinutes = tick.dayMinutes;
     if (typeof tick.nightSeconds === 'number') this.nightSeconds = tick.nightSeconds;
     if (typeof tick.temperature === 'number') this.temperature = tick.temperature;
@@ -1997,6 +2012,13 @@ class ShornjaysGame {
     $('devTestEDoor').onclick  = () => { if (this.devTestActive) this.bus.dispatch('TOGGLE_DOOR', { side: 'east' }); };
     $('devTestVent').onclick   = () => { if (this.devTestActive) this.bus.dispatch('TOGGLE_VENT_HATCH'); };
     $('devTestCooler').onclick = () => { if (this.devTestActive) this.bus.dispatch('TOGGLE_COOLER'); };
+    $('devBlackout').onclick = () => {
+      if (!this.devUnlocked || (!this.devTestActive && !this.preview) ||
+          this.mp.active || this.phase !== 'playing' || !this.devDebugPanelOpen) return;
+      if (this.mode !== 'night') return this.showToast('START A NIGHT SHIFT TO TEST POWER FAILURE');
+      this.office.power = 0;
+      startBlackout(this, true);
+    };
     $('devTestEnragedBtn').onclick = () => { if (this.devTestActive) this.charMgr.triggerEnragedDavudNow(); };
     $('devOpenWinXsBtn').onclick = () => {
       if (!this.devTestActive) return;
@@ -2949,6 +2971,8 @@ class ShornjaysGame {
   }
 
   _returnToMenu() {
+    if (this.phase === 'blackout') endBlackout(this);
+    this.outageResult = null;
     persistOffice(this);
     this._leavePreview();
     if (this.mp?.active) {
@@ -4102,6 +4126,12 @@ class ShornjaysGame {
       $('jumpscareOverlay').classList.add('hidden');
       imgEl.style.transform = '';
       imgEl.style.filter = '';
+      if (this.outageResult) {
+        const result = this.outageResult;
+        this.outageResult = null;
+        this._endGame(false, result.title, result.summary, result.tip);
+        return;
+      }
       if (this.mp?.active && js.mpSpectateAfter) {
         this._enterSpectatorMode();
         return;
@@ -4198,7 +4228,7 @@ class ShornjaysGame {
     this.elapsed += dt;
     this.audio.updateMusic(dt);
     const shared = this._getSharedState();
-    $('officePower').hidden = this.phase !== 'playing' || this.mode !== 'night' || this.mp.active || this.tabMenuOpen;
+    $('officePower').hidden = this.phase !== 'playing' || this.mode !== 'night' || this.tabMenuOpen;
     $('fieldNotice').hidden = this.phase !== 'playing' || this.elapsed >= this.noticeUntil || this.tabMenuOpen;
     if (this.phase === 'blackout') {
       tickBlackout(this, dt);
@@ -4534,7 +4564,7 @@ class ShornjaysGame {
       }
 
       if (!this.charMgr.isAnyOfficeCrisisActive()) {
-        this.maintenance.updateSystems(dt, shared, diff);
+        this.maintenance.updateSystems(dt, { ...shared, powerLoad: this.office.load }, diff);
       }
       this._updateNightTempAndClock(dt);
       if (this.phase !== 'playing') return;

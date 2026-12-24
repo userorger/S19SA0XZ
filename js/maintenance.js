@@ -56,8 +56,7 @@ export class MaintenanceSystem {
       if (id === 'COOLER_COIL') {
         rate *= state.coolerOn ? 3.2 : 0.25;
       } else if (id === 'OFFICE_FUSES') {
-        const closedDoors = (state.doors.leftClosed ? 1 : 0) + (state.doors.rightClosed ? 1 : 0) + (state.doors.ventClosed ? 1 : 0);
-        rate *= (0.45 + closedDoors * 1.15);
+        rate *= 5 + 8 * (state.powerLoad || 0);
       } else if (id === 'WIRING') {
         const lightsOn = (state.officeLightOn ? 1 : 0) + (state.doors.leftLight ? 1 : 0) + (state.doors.rightLight ? 1 : 0);
         rate *= (0.55 + lightsOn * 0.55);

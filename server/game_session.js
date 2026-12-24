@@ -1,3 +1,4 @@
+import { Office, OFFICE } from '../js/office.js';
 /**
  * 5 Nights at Shornjays — Server-Authoritative Multiplayer Game Session
  *
@@ -793,6 +794,8 @@ export class GameSession {
     this.world.mode = 'night';
     this.world.currentNight = n;
     this.world.nightSeconds = 0;
+    this.office = new Office(n);
+    this.outage = 0;
     this.world.temperature = GAME_CONFIG.TEMP_START;
     this.world.coolerOn = false;
     this.world.officeLightOn = true;
@@ -967,6 +970,7 @@ export class GameSession {
   }
 
   handleWorldInteract(playerId, payload) {
+    if (this.world.mode === 'night' && this.office?.power === 0) return;
     if (this.paused || (this.status !== 'playing' && this.status !== 'ending')) return;
     const p = this.players.get(playerId);
     if (!p || !p.connected || !p.alive) return;
@@ -1274,6 +1278,7 @@ export class GameSession {
 
   // === SHARED WINDOWS XS COMPUTER & SINGLE ACTIVE CCTV ===
   handlePcRequest(playerId, action, payload = {}) {
+    if (this.world.mode === 'night' && this.office?.power === 0) return;
     const p = this.players.get(playerId);
     if (!p || !p.connected || !p.alive || this.status !== 'playing') return;
 
@@ -1346,6 +1351,7 @@ export class GameSession {
 
   // === SHARED 1-AT-A-TIME MAINTENANCE REPAIRS ===
   handleRepairRequest(playerId, action, payload = {}) {
+    if (this.world.mode === 'night' && this.office?.power === 0) return;
     const p = this.players.get(playerId);
     if (!p || !p.connected || !p.alive || this.status !== 'playing' || this.world.mode !== 'night') return;
     const sysId = String(payload?.systemId || '');
@@ -1385,6 +1391,7 @@ export class GameSession {
   }
 
   handleVentStrobe(playerId) {
+    if (this.world.mode === 'night' && this.office?.power === 0) return;
     const p = this.players.get(playerId);
     if (!p || !p.connected || !p.alive || this.status !== 'playing' || this.world.mode !== 'night') return;
     let repelled = false;
@@ -1587,6 +1594,9 @@ export class GameSession {
       const players = Array.from(this.players.values()).map(p => this.getPublicPlayer(p));
       this.emitRoom('game:tick', {
         t: +this._simTime.toFixed(2),
+        power: this.office?.power,
+        load: this.office?.load,
+        fuseFault: this.world.systems.OFFICE_FUSES.broken,
         mode: this.world.mode,
         dayMinutes: +this.world.dayMinutes.toFixed(2),
         nightSeconds: +this.world.nightSeconds.toFixed(2),
@@ -1942,6 +1952,32 @@ export class GameSession {
 
   _tickNightShift(dt) {
     const n = this.world.currentNight;
+    const w = this.world;
+    if (this.office.power === 0) {
+      this.outage -= dt;
+      if (this.outage <= 0) {
+        this.status = 'gameover';
+        for (const p of this.players.values()) p.alive = false;
+        w.gameOverInfo = { win: false, blackout: true, title: 'POWER FAILURE',
+          summary: 'Shorn caught the team in the dark.', nightSeconds: w.nightSeconds,
+          tip: 'Repair blown fuses and limit CCTV, lights and cooling.' };
+        this.emitRoom('game:over', w.gameOverInfo);
+      }
+      return;
+    }
+    // Keep the same budget across solo and co-op shift lengths.
+    this.office.tick(dt * OFFICE.nightSeconds / GAME_CONFIG.NIGHT_DURATION_SECONDS, {
+      ...w.doors, lamp: w.officeLightOn, cooler: w.coolerOn, pc: !!w.pcOperatorId,
+      camera: w.cctvOpen, fuseFault: w.systems.OFFICE_FUSES.broken
+    });
+    if (!this.office.power) {
+      this.outage = OFFICE.blackout;
+      w.coolerOn = w.officeLightOn = w.cctvOpen = false;
+      w.pcOperatorId = null;
+      Object.assign(w.doors, { northClosed:false, eastClosed:false, ventClosed:false,
+        northLight:false, eastLight:false });
+      return;
+    }
     this.world.nightSeconds += dt;
     const hours = (this.world.nightSeconds / GAME_CONFIG.NIGHT_DURATION_SECONDS) * 6.0;
     const diff = this.director.getEffectiveDifficulty(hours);
@@ -1967,6 +2003,7 @@ export class GameSession {
         if (sys.broken || sys.activeRepairerId) continue;
         const def = SYSTEM_DEFS[id];
         let rate = def.decayRate * diff.decayMult;
+        if (id === 'OFFICE_FUSES') rate *= 5 + 8 * this.office.load;
         if (id === 'COOLER_COIL' && this.world.coolerOn) rate *= 2.0;
         sys.health = Math.max(0, sys.health - rate * dt);
         if (sys.health <= 0) {
