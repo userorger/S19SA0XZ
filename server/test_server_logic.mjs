@@ -169,6 +169,31 @@ assert.equal(lob.world.currentNight, 5);
 assert.equal(lob.director.getRules().maxAttacks, 8);
 assert.equal(p2.alive, true, 'Eliminated player must revive on next Night!');
 
+lob.world.nightSeconds = 60;
+lob._tickNightShift(.1);
+assert.equal(lob.teamTasks.length, 5);
+const guard = [...lob.players.values()].find(p => p.connected && p.alive);
+const interact = targetId => lob.handleWorldInteract(guard.playerId, {targetId, kind:'world'});
+interact('mainFuse');
+assert.equal(lob.teamTasks.length, 5);
+Object.assign(guard, {x:0, z:-14.5, floorY:0, room:'Back Room'});
+interact('mainFuse');
+interact('mainFuse');
+assert.equal(lob.teamTasks.length, 4);
+for (const [id,x,z] of [['pcNW',-3.4,-8.8],['pcNE',3.4,-8.8],['pcSW',-3.8,-4.8],['pcSE',3.8,-4.8]]) {
+  Object.assign(guard, {x,z,room:'Main Hall'});
+  interact(id);
+}
+assert.equal(lob.teamTasks.length, 0);
+lob.enterNightShift();
+lob.world.nightSeconds = 60;
+lob._tickNightShift(.1);
+Object.assign(guard, {x:0,z:-7.4,room:'Main Hall'});
+const hunter = lob.npcs[0];
+Object.assign(hunter, {x:0,y:0,z:-7.4,state:'patrolling',currentNode:'MAIN_NORTH',targetNode:'MAIN_NORTH'});
+lob._tickNightShift(.1);
+assert.equal(guard.alive, false);
+lob.enterNightShift();
 lob.office.power = .001;
 lob.world.doors.northClosed = lob.world.doors.eastLight = true;
 lob.world.cctvOpen = lob.world.coolerOn = true;

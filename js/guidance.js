@@ -1,3 +1,4 @@
+import { nightTasks } from './night_tasks.js';
 import { DAY_INSPECTABLES, SYSTEM_DEFS, GAME_CONFIG } from './config.js';
 import { NIGHTLY_LORE_CLUES, RYAN_OUTSIDE_NOTE } from './night_director.js';
 import { OFFICE_INTRO_LINES } from './opening.js';
@@ -50,6 +51,11 @@ export function showEvidence(game) {
 
 function task(game) {
   const h = game.handover;
+  if (game.mp.active && game.mode === 'night' && game.teamTasks?.length) {
+    const next = nightTasks.find(item => game.teamTasks.includes(item.id));
+    return ['Team tasks ' + (nightTasks.length - game.teamTasks.length) + '/' + nightTasks.length,
+      next.name + ' [E] · Monsters roam', next.room + ' · 1F', next.id];
+  }
   if (game.mode === 'day') {
     if (h.stage >= 3) {
       if (!h.acknowledged) {

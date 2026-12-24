@@ -1,7 +1,7 @@
 export const OFFICE = {
   nightSeconds: 280,
   // Percentage points per second. Short activations pay at least 250 ms.
-  rates: { generator: .115, fuseFault: .49, pc: .06, camera: .22, lamp: .115,
+  rates: { generator: .115, workstations: .12, fuseFault: .49, pc: .06, camera: .22, lamp: .115,
     northLight: .29, eastLight: .29, cooler: .74 },
   scale: [.68, .80, .88, .95, 1],
   watchSeconds: [12, 11, 10, 9, 8],

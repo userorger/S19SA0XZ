@@ -1,3 +1,4 @@
+import { nightTasks } from './night_tasks.js';
 /**
  * 5 Nights at Shornjays — Complete Two-Storey Office & Residential 3D Building
  *
@@ -357,6 +358,11 @@ export class ShornjaysWorld {
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.30), this.mats.pcScreen);
     scr.position.set(0, 1.01, 0.045);
     g.add(scr);
+    const task = nightTasks.find(item => item.x === x && item.z === z && floor === 1);
+    if (task) {
+      this.props.taskScreens ??= {};
+      this.props.taskScreens[task.id] = scr;
+    }
     this._box(0, 0.795, 0.17, 0.44, 0.032, 0.15, this.mats.whitePlastic, g);
     // Mousepad & early-2000s mouse beside keyboard
     this._box(0.34, 0.78, 0.18, 0.19, 0.008, 0.21, createPS1Material({ color: opts.padColor || 0x1e3848 }), g);
@@ -607,6 +613,18 @@ export class ShornjaysWorld {
       { side: 'S', from: -1.2, to: 1.2, bottom: 0, top: 2.55 },
     ]);
     this._addCeilingLamp(0, H, -12.8, 18, 9, 0x9ec4ff, 13);
+    const panel = new THREE.Group();
+    panel.position.set(0, 1.35, -15.6);
+    this._box(0, 0, 0, .84, 1, .22, this.mats.electrical, panel);
+    this._box(0, 0, .13, .55, .15, .06, this.mats.redValve, panel);
+    this.group.add(panel);
+    this.props.mainFuse = panel;
+    panel.visible = false;
+    for (const item of nightTasks) {
+      this.interactables.push({ id: item.id, name: item.name.toUpperCase() + ' [E]',
+        pos: new THREE.Vector3(item.x, 1.2, item.z), floor: 1, radius: 2.2,
+        nightOnly: true, teamTask: true });
+    }
     // Server racks & vibrating HVAC cooler compressor!
     this._box(-3.6, 1.2, -14.5, 1.3, 2.4, 0.85, this.mats.darkMetal);
     this._box(-2.0, 1.2, -14.5, 1.3, 2.4, 0.85, this.mats.electrical);

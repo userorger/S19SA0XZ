@@ -1,3 +1,4 @@
+import { nightTasks } from '../js/night_tasks.js';
 import { Office, OFFICE } from '../js/office.js';
 /**
  * 5 Nights at Shornjays — Server-Authoritative Multiplayer Game Session
@@ -394,6 +395,7 @@ export class GameSession {
       session: this.getLobbySnapshot(),
       world: {
         mode: this.world.mode,
+        teamTasks: this.teamTasks,
         currentNight: this.world.currentNight,
         dayMinutes: +this.world.dayMinutes.toFixed(2),
         nightSeconds: +this.world.nightSeconds.toFixed(2),
@@ -795,6 +797,7 @@ export class GameSession {
     this.world.currentNight = n;
     this.world.nightSeconds = 0;
     this.office = new Office(n);
+    this.teamTasks = null;
     this.outage = 0;
     this.world.temperature = GAME_CONFIG.TEMP_START;
     this.world.coolerOn = false;
@@ -976,6 +979,16 @@ export class GameSession {
     if (!p || !p.connected || !p.alive) return;
     const targetId = String(payload?.targetId || '');
     const kind = String(payload?.kind || 'world');
+
+    const task = nightTasks.find(item => item.id === targetId);
+    if (task) {
+      if (kind !== 'world' || this.status !== 'playing' || this.world.mode !== 'night' ||
+          !this.teamTasks?.includes(targetId) || !this._checkNear(p, task, 2.4)) return;
+      this.teamTasks = this.teamTasks.filter(id => id !== targetId);
+      this.emitRoom('session:toast', { msg: this.teamTasks.length ?
+        task.name.toUpperCase() + ' · DONE' : 'TEAM TASKS COMPLETE · POWER STABILIZED' });
+      return;
+    }
 
     // === 1. NPC DIALOGUE INTERACTION (Evening Shift ONLY, non-duplicate lock!) ===
     if (kind === 'npc') {
@@ -1596,8 +1609,9 @@ export class GameSession {
         t: +this._simTime.toFixed(2),
         power: this.office?.power,
         load: this.office?.load,
-        fuseFault: this.world.systems.OFFICE_FUSES.broken,
+        fuseFault: this.world.systems.OFFICE_FUSES.broken || this.teamTasks?.includes("mainFuse"),
         mode: this.world.mode,
+        teamTasks: this.teamTasks,
         dayMinutes: +this.world.dayMinutes.toFixed(2),
         nightSeconds: +this.world.nightSeconds.toFixed(2),
         temperature: +this.world.temperature.toFixed(2),
@@ -1966,9 +1980,13 @@ export class GameSession {
       return;
     }
     // Keep the same budget across solo and co-op shift lengths.
+    if (!this.teamTasks && w.nightSeconds >= GAME_CONFIG.NIGHT_DURATION_SECONDS / 6) {
+      this.teamTasks = nightTasks.map(item => item.id);
+      this.emitRoom('session:toast', { msg: 'TEAM TASKS ACTIVE · WATCH THE HALLS' });
+    }
     this.office.tick(dt * OFFICE.nightSeconds / GAME_CONFIG.NIGHT_DURATION_SECONDS, {
-      ...w.doors, lamp: w.officeLightOn, cooler: w.coolerOn, pc: !!w.pcOperatorId,
-      camera: w.cctvOpen, fuseFault: w.systems.OFFICE_FUSES.broken
+      ...w.doors, workstations: this.teamTasks?.some(id => id.startsWith('pc')), lamp: w.officeLightOn, cooler: w.coolerOn, pc: !!w.pcOperatorId,
+      camera: w.cctvOpen, fuseFault: w.systems.OFFICE_FUSES.broken || this.teamTasks?.includes("mainFuse")
     });
     if (!this.office.power) {
       this.outage = OFFICE.blackout;
@@ -2166,8 +2184,35 @@ export class GameSession {
     }
 
     // Multi-player direct observation freeze
-    if (!exempt && this._isNpcObservedByAnyPlayer(a)) {
+    if (!this.teamTasks?.length && !exempt && this._isNpcObservedByAnyPlayer(a)) {
       return;
+    }
+
+    if (this.teamTasks?.length && ['patrolling', 'in_bedroom'].includes(a.state)) {
+      const target = [...this.players.values()].find(p => p.connected && p.alive &&
+        ['Main Hall', 'Back Room'].includes(p.room) && p.floorY < .4);
+      if (target) {
+        if (a.state === 'patrolling' && Math.hypot(a.x-target.x, a.z-target.z, a.y) < 1.15) {
+          this._killTargetPlayer(a, target, 'Caught during the maintenance round.');
+          return;
+        }
+        if (a.state === 'in_bedroom' && this.globalReleaseCooldown <= 0 &&
+            this._getActiveOutsideCount() < this.director.getMaxActiveOutside(hours)) {
+          a.state = 'patrolling';
+          this.globalReleaseCooldown = 12;
+        }
+        if (a.state === 'patrolling' && a.targetNode === a.currentNode) {
+          const goal = target.room === 'Back Room' ? 'BACK_ROOM' : 'MAIN_NORTH';
+          if (a.currentNode !== goal) {
+            this._setNpcPath(a, goal);
+          }
+          else if (Math.hypot(a.x-target.x, a.z-target.z) < 5) {
+            this._stepNpcPoint(a, target.x, 0, target.z, a.def.moveSpeed, dt);
+            a.anim = 'walk';
+            return;
+          }
+        }
+      }
     }
 
     // 1. Resting inside 2F Bedroom
@@ -2315,7 +2360,10 @@ export class GameSession {
           a.targetNode = a.path[0];
         } else {
           a.targetNode = a.currentNode;
-          this._onNpcReachNightGoal(a, hours, diff);
+          if (!this.teamTasks?.length || a.state !== 'patrolling' ||
+              !['MAIN_NORTH', 'BACK_ROOM'].includes(a.currentNode)) {
+            this._onNpcReachNightGoal(a, hours, diff);
+          }
         }
       }
       return;

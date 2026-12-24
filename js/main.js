@@ -1056,6 +1056,7 @@ class ShornjaysGame {
     this.audio.updateMenuAmbience(false);
 
     const w = snap.world;
+    this.teamTasks = w.teamTasks;
     const status = snap.session.status;
     this._applyServerProgression(snap.progression);
     this.currentNight = w.currentNight || this.currentNight;
@@ -1187,6 +1188,7 @@ class ShornjaysGame {
   _applyMultiplayerReconcile(snap) {
     if (!snap?.world || !this.mp.active) return;
     const w = snap.world;
+    this.teamTasks = w.teamTasks;
     this.doors = { ...this.doors, ...(w.doors || {}) };
     this.coolerOn = Boolean(w.coolerOn);
     this.officeLightOn = w.officeLightOn !== false;
@@ -1203,6 +1205,7 @@ class ShornjaysGame {
 
   _applyMultiplayerTick(tick) {
     if (!tick || !this.mp.active) return;
+    this.teamTasks = tick.teamTasks;
     if (tick.power != null && tick.mode === 'night' && this.phase === 'playing') {
       this.office ??= new Office(this.currentNight);
       this.office.power = tick.power;
@@ -3447,6 +3450,7 @@ class ShornjaysGame {
         if (it.loreClue.night > this.currentNight) continue;
       }
       if (it.dayOnly && this.mode !== 'day') continue;
+      if (it.teamTask && (!this.mp.active || !this.teamTasks?.includes(it.id))) continue;
       if (it.nightOnly && this.mode !== 'night') continue;
       if (it.id === 'handover_docs' && (this.handover.stage >= 3 || this.handover.carrierPlayerId)) continue;
       if (it.id === 'handover_tray' && this.handover.stage >= 3) continue;
@@ -4010,6 +4014,11 @@ class ShornjaysGame {
   }
 
   _updateHUD(dt) {
+    const tasks = this.mp.active && this.mode === 'night' ? this.teamTasks : null;
+    this.world.props.mainFuse.visible = Boolean(tasks);
+    for (const [id, screen] of Object.entries(this.world.props.taskScreens || {})) {
+      screen.visible = !tasks || tasks.includes(id);
+    }
     updateGuidance(this);
     if (this.devTestActive && this.freecamActive) {
       $('hudLocation').textContent = `FREECAM (${this.playerFloor}F · X:${this.playerPos.x.toFixed(1)} Y:${this.playerPos.y.toFixed(1)} Z:${this.playerPos.z.toFixed(1)})`;
