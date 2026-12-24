@@ -18,6 +18,7 @@ import { nightTasks } from './night_tasks.js';
  */
 
 import * as THREE from 'three';
+import { combineRigidMeshes } from './rigid_mesh.js';
 import { GAME_CONFIG, SYSTEM_DEFS, DAY_INSPECTABLES } from './config.js';
 import { NIGHTLY_LORE_CLUES, RYAN_OUTSIDE_NOTE } from './night_director.js';
 import { createPS1Material, makeCanvasTexture } from './graphics.js';
@@ -116,6 +117,7 @@ export class ShornjaysWorld {
     this.christmasGroup.visible = false;
     this.group.add(this.christmasGroup);
 
+    this.fixedBoxes = [];
     this._initMaterials();
     this._initLighting();
     this._buildFloor1();
@@ -131,6 +133,7 @@ export class ShornjaysWorld {
     this._buildCardboardCutouts();
     this._setupCollisionZones();
     this._registerDayInspectables();
+    this._batchFixedBoxes();
     this.setTimeOfDay('night');
   }
 
@@ -196,9 +199,50 @@ export class ShornjaysWorld {
     const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
     m.position.set(x, y, z);
     parent.add(m);
+    if ((parent === this.group || parent === this.christmasGroup || parent.userData.fixedFurniture) &&
+        !mat.transparent && mat !== this.mats.fluorOn && mat !== this.mats.blastDoor) {
+      this.fixedBoxes.push(m);
+    }
     if (parent === this.group && !mat.transparent && sy >= 1.15 && Math.max(sx, sz) >= .8 &&
         mat !== this.mats.blastDoor) this.occluders.push(m);
     return m;
+  }
+
+  _batchFixedBoxes() {
+    // Partition by material and area so a camera still culls distant furniture.
+    const batches = new Map();
+    const blockers = new Set(this.occluders);
+    const size = new THREE.Vector3();
+    for (const mesh of this.fixedBoxes) {
+      mesh.updateMatrix();
+      mesh.matrixAutoUpdate = false;
+      if (blockers.has(mesh)) continue;
+      const { x, y, z } = mesh.position;
+      const key = [mesh.parent.id, mesh.material.id, Math.floor(x / 8),
+        Math.floor((y + .1) / 4), Math.floor(z / 8)].join('/');
+      if (!batches.has(key)) batches.set(key, []);
+      batches.get(key).push(mesh);
+    }
+    const cube = new THREE.BoxGeometry();
+    for (const pieces of batches.values()) {
+      if (pieces.length < 2) continue;
+      const first = pieces[0];
+      const batch = new THREE.InstancedMesh(cube, first.material, pieces.length);
+      first.parent.add(batch);
+      pieces.forEach((piece, index) => {
+        const { width, height, depth } = piece.geometry.parameters;
+        batch.setMatrixAt(index, piece.matrix.scale(size.set(width, height, depth)));
+        piece.removeFromParent();
+        piece.geometry.dispose();
+      });
+      batch.matrixAutoUpdate = false;
+      batch.computeBoundingSphere();
+    }
+    this.fixedBoxes.length = 0;
+    for (const mesh of this.occluders) {
+      mesh.updateMatrix();
+      mesh.matrixAutoUpdate = false;
+    }
   }
 
   _addObstacle(floor, minX, maxX, minZ, maxZ) {
@@ -259,6 +303,10 @@ export class ShornjaysWorld {
       this.occluders.push(ceil);
     }
 
+    // Bake each panel's texture repeat into its UVs so the walls of one
+    // room can share a draw call and still have exact doorway cutouts.
+    const walls = [];
+    const wallMaterial = createPS1Material({ map: this._cloneTex(wallTex, 1, 1) });
     const buildSide = (side) => {
       const sideOps = openings.filter(o => o.side === side).sort((a, b) => a.from - b.from);
       const isNS = side === 'N' || side === 'S';
@@ -271,17 +319,19 @@ export class ShornjaysWorld {
         const span = b - a;
         const h = y1 - y0;
         if (span <= 0.02 || h <= 0.02) return;
-        const wMat = createPS1Material({
-          map: this._cloneTex(wallTex, Math.max(0.5, span / 2.4), Math.max(0.5, h / 2.8)),
-        });
-        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(span, h), wMat);
+        const shape = new THREE.PlaneGeometry(span, h);
+        const uv = shape.attributes.uv;
+        for (let i = 0; i < uv.count; i++) {
+          uv.setXY(i, uv.getX(i) * Math.max(.5, span / 2.4), uv.getY(i) * Math.max(.5, h / 2.8));
+        }
+        const mesh = new THREE.Mesh(shape, wallMaterial);
         mesh.rotation.y = rotY;
         const mid = (a + b) / 2;
         const my = baseY + (y0 + y1) / 2;
         if (isNS) mesh.position.set(mid, my, fixed);
         else mesh.position.set(fixed, my, mid);
         this.group.add(mesh);
-        this.occluders.push(mesh);
+        walls.push(mesh);
       };
 
       let cursor = start;
@@ -298,6 +348,7 @@ export class ShornjaysWorld {
     buildSide('S');
     buildSide('W');
     buildSide('E');
+    if (walls.length) this.occluders.push(combineRigidMeshes(walls));
   }
 
   _addCeilingLamp(x, ceilY, z, dayInt = 18.0, nightInt = 8.0, color = 0xffe9be, dist = 14.5, isOfficeMain = false) {
@@ -346,6 +397,7 @@ export class ShornjaysWorld {
     const g = new THREE.Group();
     g.position.set(x, baseY, z);
     g.rotation.y = rotY;
+    g.userData.fixedFurniture = true;
     // Desk top & legs
     this._box(0, 0.74, 0, 1.55, 0.07, 0.78, this.mats.deskWood, g);
     this._box(-0.70, 0.37, 0, 0.08, 0.74, 0.72, this.mats.darkMetal, g);
@@ -436,6 +488,7 @@ export class ShornjaysWorld {
     this._box(0, 0.46, 0, 0.48, 0.07, 0.48, this.mats.chairFabric, chair);
     this._box(0, 0.78, 0.22, 0.46, 0.56, 0.08, this.mats.chairFabric, chair);
     this._box(0, 0.23, 0, 0.08, 0.46, 0.08, this.mats.darkMetal, chair);
+    chair.userData.fixedFurniture = true;
     // 4-star rolling base legs
     this._box(0, 0.04, 0, 0.48, 0.04, 0.06, this.mats.darkMetal, chair);
     this._box(0, 0.04, 0, 0.06, 0.04, 0.48, this.mats.darkMetal, chair);

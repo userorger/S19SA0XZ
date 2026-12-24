@@ -6,6 +6,7 @@
  */
 
 import * as THREE from 'three';
+import { combineRigidMeshes } from './rigid_mesh.js';
 import { createPlayerAvatarModel, animateCharacterModel } from './characters.js';
 
 const MP_TOKEN_KEY = 'shornjays_mp_reconnect_v1';
@@ -37,9 +38,31 @@ export class MultiplayerClient {
 
     // Remote 3D security-worker avatars keyed by stable playerId
     this.remoteAvatars = new Map();
+    const frustum = new THREE.Frustum();
+    const viewProjection = new THREE.Matrix4();
+    const bounds = new THREE.Sphere(new THREE.Vector3(), 1.85);
+    this.updateView = camera => {
+      camera.updateMatrixWorld();
+      viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      frustum.setFromProjectionMatrix(viewProjection);
+    };
+    this.inView = position => {
+      bounds.center.copy(position);
+      bounds.center.y += .95;
+      return frustum.intersectsSphere(bounds);
+    };
+    this.rosterVersion = 0;
     this.lastMoveSentMs = 0;
     this.lastDriveSentMs = 0;
     this._loadedScriptUrl = null;
+    window.addEventListener('pagehide', () => {
+      if (!this.active) return;
+      this._rememberGame();
+      this.socket?.disconnect();
+    });
+    window.addEventListener('pageshow', event => {
+      if (event.persisted && this.active) this.socket?.connect();
+    });
   }
 
   resolveInitialServerUrl() {
@@ -100,22 +123,39 @@ export class MultiplayerClient {
   }
 
   _saveReconnectToken(lobbyCode, token) {
-    try {
-      if (lobbyCode && token) {
-        sessionStorage.setItem(MP_TOKEN_KEY, JSON.stringify({ lobbyCode, token }));
-      } else {
-        sessionStorage.removeItem(MP_TOKEN_KEY);
-      }
-    } catch { /* ignore */ }
+    const ticket = { lobbyCode, token, server: this.serverUrl };
+    this.ticket = ticket;
+    try { sessionStorage.setItem(MP_TOKEN_KEY, JSON.stringify(ticket)); } catch {}
+    this._rememberGame();
+  }
+
+  _rememberGame() {
+    if (!this.ticket || this.lobbyState?.status === 'waiting') return;
+    const ticket = { ...this.ticket, savedAt: Date.now() };
+    try { localStorage.setItem(MP_TOKEN_KEY, JSON.stringify(ticket)); } catch {}
+  }
+
+  _forgetTicket(ticket) {
+    if (!ticket) return;
+    for (const store of ['sessionStorage', 'localStorage']) {
+      try {
+        const storage = window[store];
+        if (JSON.parse(storage.getItem(MP_TOKEN_KEY))?.token === ticket.token) {
+          storage.removeItem(MP_TOKEN_KEY);
+        }
+      } catch {}
+    }
   }
 
   getSavedReconnectInfo() {
-    try {
-      const raw = sessionStorage.getItem(MP_TOKEN_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      if (parsed?.lobbyCode && parsed?.token) return parsed;
-    } catch { /* ignore */ }
+    for (const store of ['sessionStorage', 'localStorage']) {
+      try {
+        const saved = JSON.parse(window[store].getItem(MP_TOKEN_KEY));
+        if (!saved?.token || !saved.lobbyCode || saved.server !== this.serverUrl) continue;
+        if (saved.savedAt && Date.now() - saved.savedAt > 210000) continue;
+        return saved;
+      } catch {}
+    }
     return null;
   }
 
@@ -235,33 +275,50 @@ export class MultiplayerClient {
   }
 
   _bindSocketEvents(sock) {
-    sock.on('disconnect', () => {
+    const failed = (message, expired = false) => {
+      if (!this.active || sock !== this.socket) return;
+      sock.disconnect();
+      this._cleanupSession(!expired);
+      this.cb.onRejoinFailed?.(message);
+    };
+    sock.io.on('reconnect_failed', () => failed('Connection lost. Select Rejoin Game to retry.'));
+    sock.on('disconnect', reason => {
+      if (sock !== this.socket) return;
       this.connected = false;
+      this._rememberGame();
       this.cb.onConnectionState?.({ connected: false, reconnecting: this.active });
+      if (reason === 'io server disconnect') failed('Server disconnected. Select Rejoin Game to retry.');
     });
 
     sock.on('connect', () => {
-      this.connected = true;
-      this.cb.onConnectionState?.({ connected: true });
-      // Automatic authenticated reconnect into active session within 60s grace window!
-      const saved = this.getSavedReconnectInfo();
-      if (this.active && saved?.lobbyCode && saved?.token) {
-        sock.emit('lobby:join', {
-          lobbyCode: saved.lobbyCode,
-          displayName: this.displayName,
-          sessionToken: saved.token,
-        }, (res) => {
-          if (res?.ok) {
-            this.lobbyCode = res.lobbyCode;
-            this.localPlayerId = res.playerId;
-            this.lobbyState = res.lobby;
-            this.hostId = res.lobby?.hostId || null;
-            this.cb.onLobbyUpdate?.(res.lobby);
-            if (res.fullState) this.cb.onFullState?.(res.fullState);
-            this.cb.onToast?.('RECONNECTED TO MULTIPLAYER SESSION');
-          }
-        });
+      if (sock !== this.socket) return;
+      if (!this.active) {
+        this.connected = true;
+        return;
       }
+      const saved = this.ticket;
+      if (!saved || saved.server !== this.serverUrl) return failed('Rejoin the lobby with its invite code.');
+      const connection = sock.id;
+      sock.timeout(10000).emit('lobby:join', {
+        lobbyCode: saved.lobbyCode, displayName: this.displayName, sessionToken: saved.token,
+      }, (err, res) => {
+        if (sock !== this.socket || !this.active || this.ticket !== saved || !sock.connected || sock.id !== connection) return;
+        if (err || !res?.ok) {
+          failed(res?.error || 'Rejoin timed out. Select Rejoin Game to retry.', res?.expired);
+          return;
+        }
+        this.connected = true;
+        this.lastMove = null;
+        this.localPlayerId = res.playerId;
+        this.lobbyState = res.lobby;
+        this.hostId = res.lobby.hostId;
+        this._saveReconnectToken(res.lobbyCode, res.sessionToken);
+        this._syncRemoteAvatarRoster(res.lobby.players);
+        this.cb.onLobbyUpdate?.(res.lobby);
+        if (res.fullState) this.cb.onFullState?.(res.fullState);
+        this.cb.onConnectionState?.({ connected: true });
+        this.cb.onToast?.('REJOINED GAME');
+      });
     });
 
     sock.on('lobby:update', (lobby) => {
@@ -284,6 +341,8 @@ export class MultiplayerClient {
     sock.on('game:state_full', (snap) => {
       if (snap?.session) {
         this.lobbyState = snap.session;
+        this._rememberGame();
+        this.lastMove = null;
         this.hostId = snap.session.hostId;
         this._syncRemoteAvatarRoster(snap.session.players || []);
       }
@@ -300,6 +359,10 @@ export class MultiplayerClient {
     });
 
     sock.on('game:tick', (tick) => {
+      if (Date.now() >= (this.nextTicketRefresh || 0)) {
+        this._rememberGame();
+        this.nextTicketRefresh = Date.now() + 30000;
+      }
       if (Array.isArray(tick?.players)) {
         if (this.lobbyState) this.lobbyState.players = tick.players;
         this._syncRemoteAvatarRoster(tick.players);
@@ -377,6 +440,7 @@ export class MultiplayerClient {
           sock.disconnect();
           return resolve({ ok: false, error: 'The server did not confirm your join request. Please try again.' });
         }
+        if (res?.expired && tokenToUse) this._forgetTicket({ token: tokenToUse });
         if (res?.ok) {
           this.active = true;
           this.lobbyCode = res.lobbyCode;
@@ -441,19 +505,24 @@ export class MultiplayerClient {
   }
 
   leaveLobby() {
-    if (this.socket && this.active) {
+    if (this.socket && this.active && !this.connected) {
+      this.socket.disconnect();
+    }
+    if (this.socket && this.active && this.connected) {
       try { this.socket.emit('lobby:leave', {}); } catch { /* ignore */ }
     }
     this._cleanupSession();
   }
 
-  _cleanupSession() {
+  _cleanupSession(keepTicket = false) {
     this.active = false;
     this.lobbyCode = '';
     this.localPlayerId = null;
     this.hostId = null;
     this.lobbyState = null;
-    this._saveReconnectToken(null, null);
+    if (!keepTicket) this._forgetTicket(this.ticket);
+    this.ticket = null;
+    this.lastMove = null;
     this.clearRemoteAvatars();
   }
 
@@ -462,6 +531,12 @@ export class MultiplayerClient {
     if (!this.active || !this.socket || !this.connected) return;
     const now = performance.now();
     if (now - this.lastMoveSentMs < 62) return; // ~16 Hz
+    const last = this.lastMove;
+    const stationary = last && last.x === x && last.z === z;
+    // Send the stop once so the server changes walk to idle immediately.
+    if (stationary && last.stationary && last.yaw === yaw && last.pitch === pitch &&
+        now - this.lastMoveSentMs < 1000) return;
+    this.lastMove = { x, z, yaw, pitch, stationary };
     this.lastMoveSentMs = now;
     this.socket.emit('player:move', { x, z, yaw, pitch });
   }
@@ -510,21 +585,45 @@ export class MultiplayerClient {
   }
 
   // === REMOTE 3D PLAYER AVATAR MANAGEMENT & SMOOTH INTERPOLATION ===
+  _disposeAvatar(model) {
+    this.scene.remove(model.root);
+    const owned = new Set();
+    model.root.traverse(part => {
+      // Three.js shares the sprite quad across every nameplate.
+      if (part.isMesh) owned.add(part.geometry);
+      if (part.material) {
+        owned.add(part.material);
+        if (part.material.map) owned.add(part.material.map);
+      }
+    });
+    for (const item of owned) item.dispose();
+  }
+
   clearRemoteAvatars() {
     for (const rec of this.remoteAvatars.values()) {
-      this.scene.remove(rec.model.root);
+      this._disposeAvatar(rec.model);
     }
     this.remoteAvatars.clear();
   }
 
   _syncRemoteAvatarRoster(players) {
-    const keep = new Set();
+    const version = ++this.rosterVersion;
     for (const p of players) {
-      if (p.playerId === this.localPlayerId) continue;
-      keep.add(p.playerId);
+      if (p.playerId === this.localPlayerId || p.connected === false) continue;
       let rec = this.remoteAvatars.get(p.playerId);
       if (!rec) {
         const model = createPlayerAvatarModel(p.slot ?? 1, p.displayName);
+        // Keep the limb pivots independent, including the carried document.
+        model.rig.traverse(group => {
+          if (!group.isGroup) return;
+          const batches = new Map();
+          for (const part of group.children) {
+            if (!part.isMesh || part.children.length || !part.geometry.index || part.material.transparent) continue;
+            if (!batches.has(part.material)) batches.set(part.material, []);
+            batches.get(part.material).push(part);
+          }
+          for (const batch of batches.values()) combineRigidMeshes(batch);
+        });
         model.root.position.set(p.x || 0, p.floorY || 0, p.z || 0);
         model.root.rotation.y = (p.yaw || 0) + Math.PI;
         this.scene.add(model.root);
@@ -548,6 +647,7 @@ export class MultiplayerClient {
         this.remoteAvatars.set(p.playerId, rec);
       }
 
+      rec.version = version;
       rec.targetX = p.x ?? rec.targetX;
       rec.targetFloorY = p.floorY ?? rec.targetFloorY;
       rec.targetZ = p.z ?? rec.targetZ;
@@ -566,9 +666,9 @@ export class MultiplayerClient {
       }
     }
 
-    for (const [id, rec] of Array.from(this.remoteAvatars.entries())) {
-      if (!keep.has(id)) {
-        this.scene.remove(rec.model.root);
+    for (const [id, rec] of this.remoteAvatars) {
+      if (rec.version !== version) {
+        this._disposeAvatar(rec.model);
         this.remoteAvatars.delete(id);
       }
     }
@@ -597,7 +697,7 @@ export class MultiplayerClient {
     const smoothK = Math.min(1, dt * 12.0);
     for (const rec of this.remoteAvatars.values()) {
       const m = rec.model;
-      const shouldShow = rec.alive && rec.playerId !== hidePlayerId;
+      const shouldShow = rec.connected && rec.alive && rec.playerId !== hidePlayerId;
       m.root.visible = shouldShow;
       if (!shouldShow) continue;
 
@@ -624,6 +724,7 @@ export class MultiplayerClient {
         m.carryDocProp.visible = rec.carryingHandover;
       }
 
+      if (!this.inView(m.root.position)) continue;
       animateCharacterModel(m, animMode, time, rec.walkPhase, false, { smoothDt: dt });
       if (rec.carryingHandover && animMode !== 'crawl') {
         // Slightly lift right forearm forward to hold handover packet cleanly!

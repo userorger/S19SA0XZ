@@ -437,8 +437,8 @@ export class WindowsXS {
 
   updateClock(hourText) {
     if (!this._bound) return;
-    if (this.els.trayClock) this.els.trayClock.textContent = hourText;
-    if (this.els.cctvClock) this.els.cctvClock.textContent = hourText;
+    if (this.els.trayClock && this.els.trayClock.textContent !== hourText) this.els.trayClock.textContent = hourText;
+    if (this.els.cctvClock && this.els.cctvClock.textContent !== hourText) this.els.cctvClock.textContent = hourText;
   }
 
   open({ mode = 'day', devTestActive = false, autoOpenApp = null } = {}) {

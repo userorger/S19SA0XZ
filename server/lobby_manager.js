@@ -6,7 +6,7 @@
  *   - Server-side join/create rate limiting
  *   - Private per-player opaque reconnect session tokens (NEVER shared with other players)
  *   - Zero IP addresses, network metadata, or raw socket IDs ever emitted to clients
- *   - 60-second reconnect grace period preserving player slot, position & progression
+ *   - Three-minute reconnect grace period preserving player slot, position & progression
  *   - Automatic lobby host migration if host disconnects
  */
 
@@ -29,7 +29,7 @@ export function normalizeLobbyCode(raw) {
 }
 
 export class LobbyManager {
-  constructor({ io, store, maxPlayersDefault = 4, maxPlayersLimit = 4, reconnectGraceMs = 60000, lobbyIdleTtlMs = 1800000 }) {
+  constructor({ io, store, maxPlayersDefault = 4, maxPlayersLimit = 4, reconnectGraceMs = 180000, lobbyIdleTtlMs = 1800000 }) {
     this.io = io;
     this.store = store;
     this.maxPlayersDefault = Math.max(2, Math.min(maxPlayersLimit, maxPlayersDefault));
@@ -141,7 +141,7 @@ export class LobbyManager {
 
     const session = this.lobbies.get(code);
     if (!session) {
-      return { ok: false, error: 'Lobby not found, closed, or expired.' };
+      return { ok: false, expired: true, error: 'Lobby not found, closed, or expired.' };
     }
 
     // Check explicit authenticated reconnect using opaque private token!
@@ -153,8 +153,13 @@ export class LobbyManager {
           if (existing.connected && existing.socketId && existing.socketId !== socket.id) {
             return { ok: false, error: 'This player identity is already connected in another tab.' };
           }
-          this.leaveLobby(socket, false);
-          session.reconnectPlayer(existing.playerId, socket.id);
+          if (!existing.connected && Date.now() - existing.disconnectedAt >= this.reconnectGraceMs) {
+            return { ok: false, expired: true, error: 'Your rejoin window has expired.' };
+          }
+          if (existing.socketId !== socket.id) {
+            this.leaveLobby(socket, false);
+            session.reconnectPlayer(existing.playerId, socket.id);
+          }
           this.socketToPlayer.set(socket.id, { lobbyCode: code, playerId: existing.playerId });
           socket.join(`lobby:${code}`);
           return {
@@ -169,6 +174,10 @@ export class LobbyManager {
           };
         }
       }
+    }
+
+    if (sessionToken && session.status !== 'waiting') {
+      return { ok: false, expired: true, error: 'Your reserved spot has expired.' };
     }
 
     // New join checks (strict lock when session already started!)
@@ -316,7 +325,7 @@ export class LobbyManager {
     if (!p) return;
 
     if (isDisconnect && session.status !== 'waiting') {
-      // Preserve player identity & slot for reconnect grace period (~60s)!
+      // Preserve player identity & slot for reconnect grace period!
       session.markPlayerDisconnected(rec.playerId);
     } else {
       // Explicit leave or waiting-room disconnect -> remove immediately
@@ -349,7 +358,7 @@ export class LobbyManager {
   _sweep() {
     const now = Date.now();
     for (const [code, session] of this.lobbies.entries()) {
-      // Remove disconnected players whose 60s grace period has expired
+      // Remove disconnected players whose reconnect grace period has expired
       for (const p of Array.from(session.players.values())) {
         if (!p.connected && p.disconnectedAt && (now - p.disconnectedAt) >= this.reconnectGraceMs) {
           if (p.sessionToken) this.tokenIndex.delete(p.sessionToken);

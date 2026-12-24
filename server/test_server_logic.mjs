@@ -110,9 +110,19 @@ assert.equal(p2.connected, false);
 
 // Bob reconnects within grace window using private token!
 const s2New = makeSock('sock2_re', '10.0.0.2');
-const recon = mgr.joinLobby(s2New, { lobbyCode: cRes.lobbyCode, displayName: 'Bob', sessionToken: j2.sessionToken });
+const rejoinRequest = { lobbyCode: cRes.lobbyCode, displayName: 'Bob', sessionToken: j2.sessionToken };
+// Enforce expiry even if the next cleanup pass has not run.
+const disconnectTime = p2.disconnectedAt;
+p2.disconnectedAt -= mgr.reconnectGraceMs + 1;
+assert.equal(mgr.joinLobby(s2New, rejoinRequest).expired, true);
+assert.equal(p2.connected, false);
+p2.disconnectedAt = disconnectTime;
+const recon = mgr.joinLobby(s2New, rejoinRequest);
 assert.equal(recon.ok, true);
 assert.equal(recon.reconnected, true);
+assert.equal(mgr.joinLobby(s2New, rejoinRequest).playerId, j2.playerId);
+assert.equal(lob.players.get(j2.playerId), p2);
+assert.equal(mgr.joinLobby(makeSock('duplicate'), rejoinRequest).ok, false);
 assert.equal(p2.connected, true);
 
 // Complete cooperative handover: Alice carries, Bob reviews, Alice files at 2F Bailey's desk!

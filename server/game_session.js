@@ -544,6 +544,7 @@ export class GameSession {
     p.socketId = null;
     p.disconnectedAt = Date.now();
     p.interactionState = 'disconnected';
+    p.moveState = 'idle';
     this.releasePlayerLocks(playerId, true);
 
     // Host migration if host disconnected while other connected players remain!
@@ -1625,7 +1626,7 @@ export class GameSession {
         cctvOpen: this.world.cctvOpen,
         players,
         npcs: this._serializeNpcs(),
-        workers: this._serializeWorkers(),
+        workers: this.world.mode === 'day' ? this._serializeWorkers() : undefined,
         budgee: {
           active: this.enragedBudgee.active,
           phase: this.enragedBudgee.phase,
@@ -1643,11 +1644,19 @@ export class GameSession {
       });
     }
 
-    // Periodic reconciliation snapshot every 3.5s so any missed packet heals cleanly
+    // World and avatar transforms already travel in regular ticks.
     this._fullSnapAccum += dt;
     if (this._fullSnapAccum >= 3.5 && this.status === 'playing') {
       this._fullSnapAccum = 0;
-      this.emitRoom('game:reconcile', this.getFullStateSnapshot());
+      this.emitRoom('game:reconcile', {
+        world: {
+          handoverTask: this.world.handoverTask, teamTasks: this.teamTasks,
+          nightSeconds: this.world.nightSeconds, dayMinutes: this.world.dayMinutes,
+          temperature: this.world.temperature, coolerOn: this.world.coolerOn,
+          officeLightOn: this.world.officeLightOn,
+        },
+        progression: this.progression,
+      });
     }
   }
 

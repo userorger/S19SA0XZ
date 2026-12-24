@@ -11,11 +11,14 @@
     "imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
       "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
-      "./js/multiplayer_client.js": "./js/multiplayer_client.js?v=mp-fallback-1",
+      "./js/multiplayer_client.js": "./js/multiplayer_client.js?v=coop-2",
+      "./js/npcs.js": "./js/npcs.js?v=coop-2",
+      "./js/cameras.js": "./js/cameras.js?v=coop-2",
+      "./js/windows_xs.js": "./js/windows_xs.js?v=coop-2",
       "./js/chase.js": "./js/chase.js?v=escape-1",
-      "./js/world.js": "./js/world.js?v=tasks-1",
-      "./js/guidance.js": "./js/guidance.js?v=tasks-1",
-      "./js/office.js": "./js/office.js?v=tasks-1",
+      "./js/world.js": "./js/world.js?v=coop-2",
+      "./js/guidance.js": "./js/guidance.js?v=coop-2",
+      "./js/office.js": "./js/office.js?v=coop-2",
       "./js/maintenance.js": "./js/maintenance.js?v=power-3",
       "./js/graphics.js": "./js/graphics.js?v=performance-1"
     }
@@ -554,6 +557,11 @@
           <input id="mpNameInput" type="text" maxlength="16" placeholder="Guard" autocomplete="off">
         </div>
 
+        <div id="mpReconnectRow" class="mp-reconnect-row hidden">
+          <span id="mpReconnectLabel">RESERVED SPOT</span>
+          <button id="mpReconnectBtn" type="button" class="dev-mini-btn active">REJOIN GAME</button>
+        </div>
+
         <div class="mp-split">
           <div class="mp-panel">
             <div class="mp-panel-hdr">CREATE PRIVATE LOBBY</div>
@@ -576,11 +584,6 @@
             </div>
             <button id="mpJoinBtn" type="button" class="tab-opt-btn" style="width:100%">JOIN LOBBY</button>
           </div>
-        </div>
-
-        <div id="mpReconnectRow" class="mp-reconnect-row hidden">
-          <span id="mpReconnectLabel">ACTIVE SESSION DETECTED</span>
-          <button id="mpReconnectBtn" type="button" class="dev-mini-btn active">RECONNECT</button>
         </div>
 
         <details class="mp-server-details">
@@ -673,6 +676,6 @@
       window.SHORNJAYS_SERVER_URL = "https://shornjays-multiplayer.onrender.com";
     }
   </script>
-  <script type="module" src="./js/main.js?v=tasks-1"></script>
+  <script type="module" src="./js/main.js?v=coop-2"></script>
 </body>
 </html>

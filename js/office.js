@@ -117,8 +117,10 @@ export function tickOffice(game, dt, watching, feed) {
 
 export function displayPower(office, desktop) {
   const meter = document.getElementById('officePower');
-  meter.textContent = office.label();
-  meter.dataset.level = office.power <= 10 ? 'critical' : office.power <= 25 ? 'low' : '';
+  const label = office.label();
+  if (meter.textContent !== label) meter.textContent = label;
+  const level = office.power <= 10 ? 'critical' : office.power <= 25 ? 'low' : '';
+  if (meter.dataset.level !== level) meter.dataset.level = level;
   meter.classList.toggle('desktop', desktop);
 }
 

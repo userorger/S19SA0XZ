@@ -47,7 +47,7 @@ const SERVE_STATIC = String(process.env.SERVE_STATIC ?? (NODE_ENV === 'developme
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'data', 'shornjays_campaigns.sqlite');
 const MAX_PLAYERS_DEFAULT = Number(process.env.MAX_PLAYERS_DEFAULT) || 4;
 const MAX_PLAYERS_LIMIT = Number(process.env.MAX_PLAYERS_LIMIT) || 4;
-const RECONNECT_GRACE_MS = Number(process.env.RECONNECT_GRACE_MS) || 60000;
+const RECONNECT_GRACE_MS = Number(process.env.RECONNECT_GRACE_MS) || 180000;
 const LOBBY_IDLE_TTL_MS = Number(process.env.LOBBY_IDLE_TTL_MS) || 1800000;
 
 // Explicit origin allowlist (never '*' in production!)

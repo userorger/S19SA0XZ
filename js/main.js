@@ -794,6 +794,11 @@ class ShornjaysGame {
           this.showToast('CONNECTION LOST — ATTEMPTING TO RECONNECT...');
         }
       },
+      onRejoinFailed: message => {
+        this._returnToMenu(true);
+        this._openMpModal(false);
+        this._setMpError(message);
+      },
       onLobbyUpdate: (lobby) => {
         this._renderMpWaitingRoom(lobby);
         if (this.phase === 'gameover') this._syncMultiplayerGameOverButtons();
@@ -1032,6 +1037,7 @@ class ShornjaysGame {
 
   _applyServerProgression(prog) {
     if (!prog) return;
+    this.lastProgression = JSON.stringify(prog);
     this.currentNight = Math.max(1, Math.min(5, prog.currentNight || 1));
     this.ryanThomasNoteFound = Boolean(prog.ryanThomasNoteFound);
     this.enragedLastNight = Number(prog.enragedLastNight) || 0;
@@ -1053,6 +1059,10 @@ class ShornjaysGame {
     this.audio.init();
     this._resetDevStateStrictly();
     this._closeMpModal();
+    if (this.phase === 'blackout') endBlackout(this);
+    this.keys = {};
+    this.outageResult = null;
+    this.spectateCCTV = false;
     this.audio.updateMenuAmbience(false);
 
     const w = snap.world;
@@ -1083,6 +1093,7 @@ class ShornjaysGame {
       this.pitch = me.pitch || -0.02;
       this.insideVent = Boolean(me.insideVent);
       this.spectating = !me.alive;
+      this.spectateTargetId = me.spectatingTargetId || null;
     }
 
     this.mpNetNpcs = snap.npcs || null;
@@ -1188,24 +1199,23 @@ class ShornjaysGame {
   _applyMultiplayerReconcile(snap) {
     if (!snap?.world || !this.mp.active) return;
     const w = snap.world;
-    this.teamTasks = w.teamTasks;
-    this.doors = { ...this.doors, ...(w.doors || {}) };
-    this.coolerOn = Boolean(w.coolerOn);
-    this.officeLightOn = w.officeLightOn !== false;
-    this.temperature = Number(w.temperature) ?? this.temperature;
-    this.dayMinutes = Number(w.dayMinutes) ?? this.dayMinutes;
-    this.nightSeconds = Number(w.nightSeconds) ?? this.nightSeconds;
-    if (w.systems) this._applyServerSystems(w.systems);
+    if (w.doors) this._applyMultiplayerTick(w);
     if (w.handoverTask) {
       this.handover = { ...this.handover, ...w.handoverTask };
       this._syncHandoverUIAndWorld();
     }
-    if (snap.progression) this._applyServerProgression(snap.progression);
+    if (snap.progression) {
+      const revision = JSON.stringify(snap.progression);
+      if (revision !== this.lastProgression) this._applyServerProgression(snap.progression);
+    }
   }
 
   _applyMultiplayerTick(tick) {
     if (!tick || !this.mp.active) return;
-    this.teamTasks = tick.teamTasks;
+    if (this.teamTasks?.length !== tick.teamTasks?.length ||
+        tick.teamTasks?.some((id, i) => id !== this.teamTasks[i])) {
+      this.teamTasks = tick.teamTasks;
+    }
     if (tick.power != null && tick.mode === 'night' && this.phase === 'playing') {
       this.office ??= new Office(this.currentNight);
       this.office.power = tick.power;
@@ -1485,7 +1495,7 @@ class ShornjaysGame {
     const reconRow = $('mpReconnectRow');
     if (reconRow) {
       reconRow.classList.toggle('hidden', !recon || showWaiting);
-      if (recon) $('mpReconnectLabel').textContent = `RECONNECT TO LOBBY ${recon.lobbyCode}`;
+      if (recon) $('mpReconnectLabel').textContent = `RESERVED SPOT · ${recon.lobbyCode}`;
     }
 
     $('mpEntryView').classList.toggle('hidden', showWaiting);
@@ -1850,7 +1860,9 @@ class ShornjaysGame {
       const info = this.mp.getSavedReconnectInfo();
       if (!info) return;
       const name = $('mpNameInput').value.trim() || this.mp.displayName || 'Guard';
-      this._setMpError('Reconnecting to active session...');
+      this._setMpError('Rejoining your game...');
+      $('mpCloseBtn').disabled = true;
+      for (const id of ['mpReconnectBtn','mpJoinBtn','mpCreateBtn']) $(id).disabled = true;
       try {
         const res = await this.mp.joinLobby(info.lobbyCode, name, info.token);
         if (res?.ok) {
@@ -1859,10 +1871,12 @@ class ShornjaysGame {
           else this._closeMpModal();
         } else {
           this._setMpError(res?.error || 'Session expired or closed.');
-          $('mpReconnectRow')?.classList.add('hidden');
+          if (res?.expired) $('mpReconnectRow')?.classList.add('hidden');
         }
       } catch (err) {
         this._setMpError(err?.message || 'Could not reach server.');
+      } finally {
+        for (const id of ['mpCloseBtn','mpReconnectBtn','mpJoinBtn','mpCreateBtn']) $(id).disabled = false;
       }
     };
     $('mpCopyCodeBtn').onclick = async () => {
@@ -2973,10 +2987,10 @@ class ShornjaysGame {
     document.activeElement?.blur();
   }
 
-  _returnToMenu() {
+  _returnToMenu(disconnected = false) {
     if (this.phase === 'blackout') endBlackout(this);
     this.outageResult = null;
-    persistOffice(this);
+    if (!disconnected) persistOffice(this);
     this._leavePreview();
     if (this.mp?.active) {
       this.mp.leaveLobby();
@@ -3176,6 +3190,12 @@ class ShornjaysGame {
   }
 
   _drawFloorPlan(canvas, floorNum, showNPCs) {
+    if (this.mp.active) {
+      const key = floorNum + ':' + showNPCs + ':' + this.cameraSys.activeIndex;
+      if (canvas.mapKey === key && this.elapsed < canvas.nextMapDraw) return;
+      canvas.mapKey = key;
+      canvas.nextMapDraw = this.elapsed + .15;
+    }
     const ctx = canvas.getContext('2d');
     const w = canvas.width, h = canvas.height;
     ctx.fillStyle = '#070b0d';
@@ -3284,7 +3304,7 @@ class ShornjaysGame {
     if (this.mp?.active) {
       const slotCols = ['#6bb0ff', '#7ce084', '#f0b868', '#c89eff'];
       for (const rec of this.mp.remoteAvatars.values()) {
-        if (!rec.alive) continue;
+        if (!rec.alive || !rec.connected) continue;
         const rFloor = rec.model.root.position.y >= 2.2 ? 2 : 1;
         if (rFloor !== floorNum) continue;
         const [rx, ry] = this._worldToMapCanvas(rec.model.root.position.x, rec.model.root.position.z, w, h);
@@ -4013,27 +4033,34 @@ class ShornjaysGame {
     return `${h12} ${suf}`;
   }
 
+  _setHudText(element, value) {
+    if (element.textContent !== value) element.textContent = value;
+  }
+
   _updateHUD(dt) {
     const tasks = this.mp.active && this.mode === 'night' ? this.teamTasks : null;
-    this.world.props.mainFuse.visible = Boolean(tasks);
-    for (const [id, screen] of Object.entries(this.world.props.taskScreens || {})) {
-      screen.visible = !tasks || tasks.includes(id);
+    if (this.lastTasks !== tasks) {
+      this.lastTasks = tasks;
+      this.world.props.mainFuse.visible = Boolean(tasks);
+      for (const [id, screen] of Object.entries(this.world.props.taskScreens || {})) {
+        screen.visible = !tasks || tasks.includes(id);
+      }
     }
     updateGuidance(this);
     if (this.devTestActive && this.freecamActive) {
-      $('hudLocation').textContent = `FREECAM (${this.playerFloor}F · X:${this.playerPos.x.toFixed(1)} Y:${this.playerPos.y.toFixed(1)} Z:${this.playerPos.z.toFixed(1)})`;
+      this._setHudText($('hudLocation'), `FREECAM (${this.playerFloor}F · X:${this.playerPos.x.toFixed(1)} Y:${this.playerPos.y.toFixed(1)} Z:${this.playerPos.z.toFixed(1)})`);
     } else {
-      $('hudLocation').textContent = this.world.getPlayerLocationName(this.playerPos.x, this.playerFloorY, this.playerPos.z);
+      this._setHudText($('hudLocation'), this.world.getPlayerLocationName(this.playerPos.x, this.playerFloorY, this.playerPos.z));
     }
 
     if (this.mode === 'day') {
       const clk = this._formatDayClock(this.dayMinutes);
-      $('hudClock').textContent = clk;
+      this._setHudText($('hudClock'), clk);
       this.winXS?.updateClock(clk);
-      $('hudClues').textContent = this.evidence.length;
+      this._setHudText($('hudClues'), String(this.evidence.length));
     } else if (this.devTestActive) {
       const clk = this._formatNightClock(this.nightSeconds);
-      $('hudClock').textContent = clk;
+      this._setHudText($('hudClock'), clk);
       this.winXS?.updateClock(clk);
       this.devTableAccum += dt;
       if (this.devTableAccum >= 0.25) {
@@ -4042,18 +4069,20 @@ class ShornjaysGame {
       }
     } else {
       const clk = this._formatNightClock(this.nightSeconds);
-      $('hudClock').textContent = clk;
+      this._setHudText($('hudClock'), clk);
       this.winXS?.updateClock(clk);
 
       const tVal = Math.round(this.temperature);
       const tEl = $('hudTemp');
-      tEl.textContent = `${tVal}°C`;
-      tEl.className = tVal >= GAME_CONFIG.TEMP_DANGER ? 'status-bad' : tVal >= GAME_CONFIG.TEMP_WARN ? 'status-warn' : 'status-ok';
+      this._setHudText(tEl, `${tVal}°C`);
+      const tempClass = tVal >= GAME_CONFIG.TEMP_DANGER ? 'status-bad' : tVal >= GAME_CONFIG.TEMP_WARN ? 'status-warn' : 'status-ok';
 
+      if (tEl.className !== tempClass) tEl.className = tempClass;
       const cEl = $('hudCooler');
-      cEl.textContent = this.coolerOn ? (this.maintenance.systems.COOLER_COIL.broken ? 'FAULT' : 'ON') : 'OFF';
-      cEl.className = this.coolerOn ? (this.maintenance.systems.COOLER_COIL.broken ? 'status-bad' : 'status-ok') : '';
+      this._setHudText(cEl, this.coolerOn ? (this.maintenance.systems.COOLER_COIL.broken ? 'FAULT' : 'ON') : 'OFF');
+      const coolerClass = this.coolerOn ? (this.maintenance.systems.COOLER_COIL.broken ? 'status-bad' : 'status-ok') : '';
 
+      if (cEl.className !== coolerClass) cEl.className = coolerClass;
       const strip = $('hudSysStrip');
       const ids = Object.keys(SYSTEM_DEFS);
       if (strip.children.length !== ids.length) {
@@ -4061,7 +4090,9 @@ class ShornjaysGame {
       }
       for (const el of strip.children) {
         const sys = this.maintenance.systems[el.dataset.sys];
-        if (sys) el.className = 'sys-pill ' + (sys.broken ? 'bad' : sys.health < 45 ? 'warn' : 'ok');
+        if (!sys) continue;
+        const status = 'sys-pill ' + (sys.broken ? 'bad' : sys.health < 45 ? 'warn' : 'ok');
+        if (el.className !== status) el.className = status;
       }
     }
 
@@ -4234,11 +4265,14 @@ class ShornjaysGame {
     }
 
     const dt = Math.min(this.clock.getDelta(), 0.05);
+    if (this.mp.active && !this.mp.connected && this.phase !== 'menu') return;
     this.elapsed += dt;
     this.audio.updateMusic(dt);
     const shared = this._getSharedState();
-    $('officePower').hidden = this.phase !== 'playing' || this.mode !== 'night' || this.tabMenuOpen;
-    $('fieldNotice').hidden = this.phase !== 'playing' || this.elapsed >= this.noticeUntil || this.tabMenuOpen;
+    const hidePower = this.phase !== 'playing' || this.mode !== 'night' || this.tabMenuOpen;
+    if ($('officePower').hidden !== hidePower) $('officePower').hidden = hidePower;
+    const hideNotice = this.phase !== 'playing' || this.elapsed >= this.noticeUntil || this.tabMenuOpen;
+    if ($('fieldNotice').hidden !== hideNotice) $('fieldNotice').hidden = hideNotice;
     if (this.phase === 'blackout') {
       tickBlackout(this, dt);
       return;
@@ -4444,11 +4478,16 @@ class ShornjaysGame {
         this.maintenance._tickMinigame(dt);
       }
 
+      const cctvActiveMp = (this.winXS.isCameraAppActive() && this.cameraSys.isOpen) ||
+        (this.spectating && this.spectateCCTV && this.mode === 'night');
+      const calmRenderMp = this.mode === 'day';
+      const feed = this.cameraSys.update(dt, this.elapsed, !calmRenderMp && this.maintenance.systems.WIRING.broken);
+      this.mp.updateView(cctvActiveMp ? feed.camera : this.playerCam);
       const hideAvatarId = (this.spectating && !this.spectateCCTV) ? this.spectateTargetId : null;
       this.mp.updateRemoteAvatars(dt, this.elapsed, this.playerCam.position, hideAvatarId);
 
       if (this.mpNetNpcs) {
-        this.charMgr.applyNetworkState(this.mpNetNpcs, this.mpNetWorkers, this.mpNetBudgee, dt, this.elapsed, this.mode, this.currentNight);
+        this.charMgr.applyNetworkState(this.mpNetNpcs, this.mpNetWorkers, this.mpNetBudgee, dt, this.elapsed, this.mode, this.currentNight, this.mp.inView);
       }
       this.world.update(dt, this.elapsed, this._getSharedState());
 
@@ -4473,12 +4512,15 @@ class ShornjaysGame {
       this._updateHUD(dt);
       if (this.mapOpen) this._drawFloorPlan($('overheadMapCanvas'), this.mapFloor, true);
 
-      const cctvActiveMp = (this.winXS.isCameraAppActive() && this.cameraSys.isOpen) || (this.spectating && this.spectateCCTV && this.mode === 'night');
-      const calmRenderMp = this.mode === 'day';
       const heatNormMp = calmRenderMp ? 0 : Math.max(0, (this.temperature - GAME_CONFIG.TEMP_WARN) / (GAME_CONFIG.TEMP_LETHAL - GAME_CONFIG.TEMP_WARN));
 
       if (cctvActiveMp) {
-        const feed = this.cameraSys.update(dt, this.elapsed, !calmRenderMp && this.maintenance.systems.WIRING.broken);
+        // Render the security monitor at 15 Hz. Input and camera timers stay at game speed.
+        if (this.lastMonitor === feed.camera && this.lastSignal === feed.signalLost &&
+            this.elapsed + .001 < this.nextMonitorFrame) return;
+        this.lastMonitor = feed.camera;
+        this.lastSignal = feed.signalLost;
+        this.nextMonitorFrame = this.elapsed + 1 / 15;
         $('cctvSignalLost')?.classList.toggle('hidden', calmRenderMp || !feed.signalLost);
         if (this.winXS.isOpen) this._drawFloorPlan($('cctvMapCanvas'), this.cameraSys.activeFloor, false);
 
@@ -4495,7 +4537,7 @@ class ShornjaysGame {
         if (this.winXS.isOpen) this.winXS.blitCCTVFrame($('gameCanvas'));
       } else {
         this.world.setCCTVRenderMode(false);
-        this.cameraSys.update(dt, this.elapsed, !calmRenderMp && this.maintenance.systems.WIRING.broken);
+        this.lastMonitor = null;
         this.pipeline.render(this.scene, this.playerCam, {
           time: this.elapsed,
           cctv: false,

@@ -2212,7 +2212,7 @@ export class CharacterManager {
    * Applies server-owned NPC positions, rotations, semantic animation states, Shorn Form A/B blends,
    * CCTV posing, Vincent state, and Enraged Budgee flight smoothly on every client with ZERO duplicate AI!
    */
-  applyNetworkState(netNpcs, netWorkers, netBudgee, dt, time, mode, nightNumber) {
+  applyNetworkState(netNpcs, netWorkers, netBudgee, dt, time, mode, nightNumber, inView = null) {
     const smoothK = Math.min(1, dt * 11.0);
     const isNight = mode === 'night';
 
@@ -2271,6 +2271,8 @@ export class CharacterManager {
         const tgtPose = (isNight && sn.cctvObserved) ? 1.0 : 0.0;
         a.cctvPoseBlend += (tgtPose - a.cctvPoseBlend) * Math.min(1, dt * 3.6);
 
+        // Position, footsteps and pose blending still follow every network update.
+        if (inView && !inView(a.mesh.position)) continue;
         const animTime = (a.cctvPoseBlend >= 0.85) ? 0 : (time + (sn.animOffset || 0));
         animateCharacterModel(a.model, sn.anim || 'idle', animTime, a.walkPhase, isNight, {
           formBlend: a.shornFormBlend,
@@ -2309,6 +2311,7 @@ export class CharacterManager {
           const stepD = Math.hypot(w.mesh.position.x - prevX, w.mesh.position.z - prevZ);
           w.walkPhase += Math.max(dt * 4.0, stepD * 4.2);
         }
+        if (inView && !inView(w.mesh.position)) continue;
         animateCharacterModel(w.model, sw.anim || 'idle', time + (sw.animOffset || 0), w.walkPhase, false, { smoothDt: dt });
       }
     }

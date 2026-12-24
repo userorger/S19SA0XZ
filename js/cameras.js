@@ -16,6 +16,7 @@ export class CameraSystem {
     this.activeIndex = 0;
     this.cameras = [];
     this.interference = {};
+    this.panTarget = new THREE.Vector3();
     this.switchBurst = 0;
 
     this._initCameras();
@@ -101,15 +102,13 @@ export class CameraSystem {
       this.interference[id] = Math.max(0, this.interference[id] - dt * 0.75);
     }
 
-    for (const c of this.cameras) {
-      const pan = Math.sin(time * 0.26 + c.index * 1.4) * 0.42;
-      const t = c.baseLookAt.clone();
-      t.x += Math.cos(c.index) * pan;
-      t.z += Math.sin(c.index) * pan;
-      c.cam.lookAt(t);
-    }
-
+    // Pan is a function of absolute time, so switching feeds needs no catch-up.
     const active = this.getActive();
+    const pan = Math.sin(time * 0.26 + active.index * 1.4) * 0.42;
+    this.panTarget.copy(active.baseLookAt);
+    this.panTarget.x += Math.cos(active.index) * pan;
+    this.panTarget.z += Math.sin(active.index) * pan;
+    active.cam.lookAt(this.panTarget);
     const base = active.def.baseNoise;
     const spike = this.interference[active.def.id] || 0;
     const fault = wiringBroken ? 0.34 + 0.14 * Math.sin(time * 9.5) : 0;

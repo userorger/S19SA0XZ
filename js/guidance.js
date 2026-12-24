@@ -146,7 +146,8 @@ export function updateGuidance(game) {
   tracker.hidden = game.devTestActive || game.spectating || game.dialogueOpen;
   if (tracker.hidden) return;
   const [title, action, location, id] = task(game);
-  tracker.textContent = title.toUpperCase() + bearing(game,id) + '\n' + action + '\n' + location;
+  const message = title.toUpperCase() + bearing(game,id) + '\n' + action + '\n' + location;
+  if (tracker.textContent !== message) tracker.textContent = message;
   if (game.elapsed < game.noticeUntil || game.toastTimer > 0 || game.mode !== 'night' || game.mp.active) return;
   const near = game.nearestTarget?.item?.id || '';
   const tip = game.winXS.isCameraAppActive() ? ['cctv','Only live CCTV holds visible enemies. A long watch cuts the signal.'] :
