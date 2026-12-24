@@ -144,13 +144,13 @@ export class BridgeChase {
   }
 
   audioTick(audio) {
-    if (!audio?.ctx || audio.devSilent) return;
+    if (!audio?.ctx) return;
     this.audio = audio;
     const ctx = audio.ctx;
     if (!this.gain) {
       this.gain = ctx.createGain();
       this.gain.connect(audio.master);
-      for (const track of [CHASE_CRY,CHASE_SCORE]) {
+      for (const track of (audio.devSilent ? [CHASE_SCORE] : [CHASE_CRY,CHASE_SCORE])) {
         if (!chaseBuffers.has(track)) {
           const data = Uint8Array.from(atob(track.split(',')[1]), c => c.charCodeAt(0));
           chaseBuffers.set(track,ctx.decodeAudioData(data.buffer).catch(()=>null));
@@ -166,24 +166,30 @@ export class BridgeChase {
         const t = ctx.currentTime;
         amp.gain.setValueAtTime(0,t);
         amp.gain.linearRampToValueAtTime(level,t+.15);
-        amp.gain.setValueAtTime(level,t+duration-1.8);
-        amp.gain.linearRampToValueAtTime(0,t+duration);
-        src.start(t,0,duration);
+        if (track === CHASE_SCORE) {
+          // Stay with the drive until the bridge fade or retry disposes the source.
+          src.loop = true;
+          src.start(t);
+        } else {
+          amp.gain.setValueAtTime(level,t+duration-1.8);
+          amp.gain.linearRampToValueAtTime(0,t+duration);
+          src.start(t,0,duration);
+        }
         this.sources.push(src);
       });
     };
-    if (this.d.t >= 1.85 && !this.cried) {
+    if (!audio.devSilent && this.d.t >= 1.85 && !this.cried) {
       this.cried = true;
       play(CHASE_CRY,.36,8);
     }
     if (this.d.t >= chaseStart && !this.scored) {
       this.scored = true;
-      play(CHASE_SCORE,.38,125);
+      play(CHASE_SCORE,.62);
     }
   }
 
   noise(hz,level,duration,pan=0) {
-    if (!this.gain) return;
+    if (!this.gain || this.audio.devSilent) return;
     const {ctx,noiseBuffer} = this.audio;
     const src = ctx.createBufferSource(), filter = ctx.createBiquadFilter();
     const amp = ctx.createGain(), stereo = ctx.createStereoPanner();
@@ -365,7 +371,7 @@ export class BridgeChase {
       fire.position.set(d.shornRoot.position.x+x,.15,d.shornRoot.position.z+i*.37);
       fire.scale.set(1.3,r*(2.1+Math.sin(i+d.t*12)+(this.stage==='escape'?1.7:0)),1.3);
     });
-    this.audio?.updateFireAudio(burning ? (this.stage==='escape'?chaseClamp(1-this.age/3):.7)
+    if (!this.audio?.devSilent) this.audio?.updateFireAudio(burning ? (this.stage==='escape'?chaseClamp(1-this.age/3):.7)
       : .52*chaseClamp(1-(d.carDist-this.start)/32));
   }
 

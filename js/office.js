@@ -79,7 +79,10 @@ export function beginOffice(game) {
   if (!game.devTestActive && !game.preview) {
     try { saved = JSON.parse(localStorage.getItem(key)); } catch {}
   }
+  // Every midnight starts a full shift. Retain CCTV pressure, never the previous charge.
   game.office = new Office(game.currentNight, saved);
+  game.office.power = 100;
+  displayPower(game.office, false);
   game.saveIn = 0;
   game.outage = 0;
 }
